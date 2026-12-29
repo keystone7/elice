@@ -1,2 +1,6 @@
+/.venv
+/data
 /etc
 .env
+__pycache__/
+*.pyc
