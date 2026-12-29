@@ -1,0 +1,35 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Request
+from openai import APIError, APITimeoutError
+
+from app.rag import ask
+from app.schemas import AskRequest, AskResponse
+from app.vector_store import load_index
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    try:
+        app.state.index = load_index()
+    except FileNotFoundError as exc:
+        raise RuntimeError("인덱스가 없습니다. 먼저 python -m app.ingest를 실행하세요.") from exc
+    yield
+
+
+app = FastAPI(title="문서 기반 질의응답 API", lifespan=lifespan)
+
+
+@app.get("/health", summary="서버 및 인덱스 준비 상태 확인")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.post("/ask", response_model=AskResponse, summary="문서에 근거한 답변과 출처 조회")
+def ask_question(body: AskRequest, request: Request):
+    try:
+        return ask(body.question, index=request.app.state.index)
+    except APITimeoutError as exc:
+        raise HTTPException(status_code=504, detail="모델 API 응답 시간이 초과됐습니다.") from exc
+    except APIError as exc:
+        raise HTTPException(status_code=502, detail="모델 API 호출에 실패했습니다.") from exc

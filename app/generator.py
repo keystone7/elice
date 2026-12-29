@@ -1,10 +1,9 @@
-import argparse
 import json
 import os
 from typing import Any
 
 from dotenv import load_dotenv
-from openai import APIError, APIStatusError, OpenAI
+from openai import OpenAI
 from pydantic import BaseModel
 
 
@@ -92,21 +91,6 @@ def generate_answer(query: str, chunks: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 if __name__ == "__main__":
-    from app.retriever import retrieve
+    from app.rag import main
 
-    parser = argparse.ArgumentParser(description="검색한 문서를 근거로 답변을 생성합니다.")
-    parser.add_argument("query", help="질문")
-    parser.add_argument("--top-k", type=int, default=5, help="최대 검색 결과 수")
-    args = parser.parse_args()
-
-    try:
-        chunks = retrieve(args.query, top_k=args.top_k)
-        answer = generate_answer(args.query, chunks)
-    except APIStatusError as exc:
-        raise SystemExit(f"API 요청 실패 (HTTP {exc.status_code})") from None
-    except APIError as exc:
-        raise SystemExit(f"API 호출 실패 ({type(exc).__name__})") from None
-    except (OSError, ValueError) as exc:
-        raise SystemExit(str(exc)) from None
-
-    print(json.dumps(answer, ensure_ascii=False, indent=2))
+    main()
