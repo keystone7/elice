@@ -29,7 +29,14 @@ class UnsupportedClaim(Schema):
 
 
 class FaithfulnessResult(Schema):
+    has_factual_claim: bool
     unsupported_claims: list[UnsupportedClaim]
+
+    @model_validator(mode="after")
+    def check_claims(self) -> Self:
+        if self.unsupported_claims and not self.has_factual_claim:
+            raise ValueError("근거가 부족한 주장도 사실적 주장에 포함됩니다.")
+        return self
 
     @property
     def passed(self) -> bool:

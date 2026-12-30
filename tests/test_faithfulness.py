@@ -10,8 +10,8 @@ from unittest.mock import patch
 
 import httpx2
 
-from app.generator import build_prompt
-from evaluation import judge, runner
+from app.generator import build_citations, build_prompt
+from evaluation import judge, metrics, report, runner
 from evaluation.client import JudgeRequestError
 from evaluation.judges import faithfulness
 
@@ -92,7 +92,11 @@ class _JudgeRunCase(unittest.TestCase):
             self.assertEqual(str(request.url), "https://judge.invalid/v1/chat/completions")
             body = json.loads(request.content)
             self.requests.append(body)
-            reply = self.replies.pop(0) if self.replies else {"unsupported_claims": []}
+            reply = self.replies.pop(0) if self.replies else {
+                "has_factual_claim": True, "unsupported_claims": [],
+            }
+            if isinstance(reply, dict) and "unsupported_claims" in reply:
+                reply.setdefault("has_factual_claim", True)
             if callable(reply):
                 reply = reply(json.loads(body["messages"][1]["content"]))
             if isinstance(reply, int):
@@ -348,6 +352,89 @@ def _readability_reply(data):
         },
         "structure": {"score": 2, "reason": None},
     }
+
+
+class MetricsRunTest(_JudgeRunCase):
+    def setUp(self):
+        super().setUp()
+        pages = metrics.load_pages()
+        self.enterContext(patch("evaluation.metrics.load_pages", return_value=pages))
+        source = "national_rd_innovation_act.pdf"
+        text = pages[source, 6]
+        chunk = {
+            "source": source, "page": 6, "rank": 1, "text": text,
+            "start": 0, "end": len(text), "chunk_id": "sample",
+        }
+        for row in self.rows:
+            row["chunks"] = [chunk]
+            row["messages"][1]["content"] = build_prompt(row["question"], [chunk])
+            row["response"]["citations"] = build_citations([1], [chunk])
+        self.save_responses()
+
+    def measure(self, **kwargs):
+        return judge.run_metrics("sample", results_dir=self.directory.parent, **kwargs)
+
+    def test_report_after_all_stages_and_changed_input(self):
+        options = {"results_dir": self.directory.parent}
+        path = self.directory / "report.json"
+        partial = report.run("sample", dry_run=True, **options)
+        self.assertFalse(path.exists())
+        self.assertEqual(partial["summary"]["unjudged"], 30)
+        self.execute()
+        self.replies = [_all_checks_pass] * 30
+        judge.run_correctness("sample", **options)
+        self.replies = [_readability_reply] * 30
+        judge.run_readability("sample", **options)
+        self.measure()
+        records = self.output.read_bytes()
+        result = report.run("sample", **options)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(result["summary"]["correct"], 30)
+        self.assertEqual(result["summary"]["metrics"]["recall_at_5"]["count"], 28)
+        self.assertEqual(result["api_usage"]["total"]["calls"], 90)
+        self.assertEqual(result["timings_ms"]["metrics"]["count"], 30)
+        self.assertEqual(len(self.requests), 90)
+        self.assertEqual(path.read_text(encoding="utf-8").count("judge-secret"), 0)
+        self.assertEqual(self.output.read_bytes(), records)
+        self.rows[0]["response"]["answer"] = "수정됨"
+        self.save_responses()
+        with self.assertRaisesRegex(ValueError, "Q01"):
+            report.run("sample", **options)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), result)
+
+    def test_measure_before_and_after_verdict(self):
+        config = self.config.read_bytes()
+        self.measure(dry_run=True, limit=1)
+        self.assertFalse(self.output.exists())
+        self.assertEqual(self.config.read_bytes(), config)
+        before = self.measure(limit=1)["Q01"]["metrics"]
+        self.assertEqual(before["recall_at_5"]["score"], 100)
+        self.assertEqual(before["evidence_quality"]["status"], "pending")
+        self.assertFalse(self.requests)
+        self.execute(limit=1)
+        self.replies = [_all_checks_pass]
+        graded = judge.run_correctness("sample", results_dir=self.directory.parent)["Q01"]
+        self.assertEqual(graded["metrics"], before)
+        after = self.measure(resume=True, limit=1)["Q01"]
+        self.assertEqual(after["correctness"], graded["correctness"])
+        self.assertEqual(after["metrics"]["evidence_quality"]["recall"], 1)
+        self.assertEqual(after["metrics"]["status"], "completed")
+        self.assertEqual(len(self.requests), 2)
+        self.assertEqual(json.loads(self.output.read_text(encoding="utf-8")), after)
+        with patch("evaluation.metrics.PRECISION_FACTOR", 3), self.assertRaises(ValueError):
+            self.measure(resume=True)
+
+    def test_skip_incomplete_responses_and_keep_timeout(self):
+        self.rows[0].update(status="timeout", messages=None, response=None)
+        self.rows[1].update(status="execution_error", response=None)
+        self.save_responses()
+        self.execute(limit=1)
+        records = self.measure(ids=["Q01", "Q02", "Q17"])
+        self.assertEqual(set(records), {"Q01", "Q17"})
+        self.assertEqual(records["Q01"]["verdict"], "non_critical_error")
+        self.assertEqual(records["Q01"]["metrics"]["recall_at_5"]["score"], 100)
+        self.assertEqual(records["Q17"]["metrics"]["status"], "skipped")
+        self.assertFalse(self.requests)
 
 
 class ReadabilityRunTest(_JudgeRunCase):

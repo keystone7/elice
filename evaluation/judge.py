@@ -6,7 +6,7 @@ import json
 import re
 from pathlib import Path
 
-from evaluation import runner
+from evaluation import metrics, runner
 from evaluation.client import JudgeRequestError, judge_settings
 from evaluation.judges import correctness, faithfulness, readability
 
@@ -45,8 +45,8 @@ def _faithfulness_row(qid: str, stage: dict, question: dict) -> dict:
     return row
 
 
-def _fingerprint(row: dict) -> str:
-    content = json.dumps(row, ensure_ascii=False, sort_keys=True, allow_nan=False)
+def _fingerprint(data: dict | list) -> str:
+    content = json.dumps(data, ensure_ascii=False, sort_keys=True, allow_nan=False)
     return hashlib.sha256(content.encode()).hexdigest()
 
 
@@ -61,7 +61,13 @@ def _previous(path: Path, responses: dict[str, dict]) -> dict[str, dict]:
             raise ValueError(f"채점 기록의 문항 ID를 확인하세요. {qid}")
         if row["response_sha256"] != _fingerprint(responses[qid]):
             raise ValueError(f"{qid}의 응답이 변경됐습니다. 새 실험을 사용하세요.")
-        if row["faithfulness"]["status"] not in {"completed", "skipped", "failed"}:
+        if "faithfulness" not in row and "metrics" not in row:
+            raise ValueError(f"{qid}의 채점 기록이 비어 있습니다.")
+        if "metrics" in row and row["metrics"]["status"] not in {"completed", "skipped", "pending"}:
+            raise ValueError(f"{qid}의 지표 계산 상태를 확인하세요.")
+        if "faithfulness" in row and row["faithfulness"]["status"] not in {
+            "completed", "skipped", "failed",
+        }:
             raise ValueError(f"{qid}의 충실성 평가 상태를 확인하세요.")
         if "correctness" in row and row["correctness"]["status"] not in {
             "completed", "skipped", "failed", "needs_review",
@@ -76,6 +82,8 @@ def _previous(path: Path, responses: dict[str, dict]) -> dict[str, dict]:
 
 
 def _passed_faithfulness(record: dict) -> bool:
+    if "faithfulness" not in record:
+        return False
     prior = record["faithfulness"]
     if prior["status"] != "completed":
         return False
@@ -105,6 +113,8 @@ def _store_result(stage: str, result: dict, previous: dict, question: dict, row:
     if stage == "faithfulness":
         updated = _faithfulness_row(row["id"], result, question)
         updated["response_sha256"] = _fingerprint(row)
+        if "metrics" in previous:
+            updated["metrics"] = previous["metrics"]
     elif stage == "correctness":
         updated = {**previous, "correctness": result, "verdict": result["verdict"]}
         if result["passed"] is False:
@@ -142,15 +152,72 @@ def _message(stage: str, result: dict) -> str:
     return f"근거 없는 주장 {len(result['unsupported_claims'])}건 (치명적 오답)"
 
 
-def _run(
-    name: str, stage: str, *, ids: list[str] | None = None, limit: int | None = None,
-    resume: bool = False, dry_run: bool = False,
-    golden_set: Path = runner.GOLDEN_SET, results_dir: Path = runner.RESULTS,
-) -> dict[str, dict]:
+def _save(output: Path, questions: dict, records: dict) -> None:
+    lines = (
+        json.dumps(records[key], ensure_ascii=False, allow_nan=False) + "\n"
+        for key in questions if key in records
+    )
+    runner._write(output, "".join(lines))
+
+
+def _display_score(metric: dict) -> str:
+    if metric["status"] == "pending":
+        return "판정 대기"
+    if metric["status"] == "skipped":
+        return "제외"
+    return f"{metric['score']:.2f}점"
+
+
+def metric_settings(config: dict, pages: metrics.Pages) -> dict:
+    settings = {
+        "top_k": metrics.TOP_K, "precision_factor": metrics.PRECISION_FACTOR,
+        "pages_sha256": _fingerprint(sorted(pages.items())),
+    }
+    if "metrics" in config and config["metrics"] != settings:
+        raise ValueError("기준 원문 또는 지표 설정이 변경됐습니다. 새 실험을 사용하세요.")
+    return settings
+
+
+def _measure(
+    output: Path, config: dict, questions: dict, responses: dict, records: dict,
+    pending: list[str], dry_run: bool,
+) -> None:
+    if not pending:
+        return
+    pages = metrics.load_pages()
+    settings = metric_settings(config, pages)
+
+    for qid in pending:
+        row = responses[qid]
+        record = records.get(qid)
+        if record is None:
+            record = {"id": qid, "response_sha256": _fingerprint(row), "verdict": None}
+        if (record["verdict"] == "correct") != _is_correct(record):
+            raise ValueError(f"{qid}의 정답 판정 기록을 확인하세요.")
+        try:
+            result = metrics.calculate(questions[qid], row, record["verdict"], pages)
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ValueError(f"{qid}의 지표 계산 오류. {exc}") from exc
+        if dry_run:
+            print(f"[{qid}] {json.dumps(result, ensure_ascii=False, indent=2)}")
+            continue
+        records[qid] = {**record, "metrics": result}
+        print(f"[{qid}] 근거 품질 {_display_score(result['evidence_quality'])}, "
+              f"Recall@5 {_display_score(result['recall_at_5'])}")
+
+    if not dry_run:
+        if "metrics" not in config:
+            config["metrics"] = settings
+            runner._write(
+                output.parent / "run_config.json", json.dumps(config, ensure_ascii=False, indent=2)
+            )
+        _save(output, questions, records)
+
+
+def load_run(name: str, golden_set: Path, results_dir: Path) -> tuple[dict, dict, dict, dict]:
+    """채점과 리포트에서 같은 골든 셋, 응답 및 판정 기록을 검증한다."""
     if not re.fullmatch(r"[\w-]+", name):
         raise ValueError("실험명을 확인하세요.")
-    if limit is not None and limit < 1:
-        raise ValueError("실행할 문항 수는 1 이상이어야 합니다.")
     directory = results_dir / name
     config_path = directory / "run_config.json"
     output = directory / "evaluations.jsonl"
@@ -160,17 +227,50 @@ def _run(
         raise ValueError("답변 수집 시 사용한 실험명과 골든 셋을 확인하세요.")
     responses = runner._read_responses(directory / "responses.jsonl", runner._questions(golden_set))
     questions = {q["id"]: q for q in json.loads(golden_set.read_text(encoding="utf-8"))}
+    records = _previous(output, responses) if output.is_file() else {}
+    return config, questions, responses, records
+
+
+def stage_settings(stage: str, template: str, config: dict, questions: dict) -> dict:
+    settings = judge_settings(template)
+    if stage == "correctness":
+        settings["criteria_version"] = 1
+        settings["subquestions"] = {
+            key: correctness.subquestions(q) for key, q in questions.items()
+            if _part_count(q) > 1
+        }
+    elif stage == "readability":
+        settings["criteria_version"] = 1
+        settings["summary_conciseness_weight"] = readability.SUMMARY_WEIGHT
+    judges = config.get("judges", {})
+    if stage in judges and judges[stage] != settings:
+        raise ValueError("채점 모델, 주소, 프롬프트 또는 기준이 변경됐습니다. 새 실험을 사용하세요.")
+    return settings
+
+
+def _run(
+    name: str, stage: str, *, ids: list[str] | None = None, limit: int | None = None,
+    resume: bool = False, dry_run: bool = False,
+    golden_set: Path = runner.GOLDEN_SET, results_dir: Path = runner.RESULTS,
+) -> dict[str, dict]:
+    if limit is not None and limit < 1:
+        raise ValueError("실행할 문항 수는 1 이상이어야 합니다.")
+    config, questions, responses, records = load_run(name, golden_set, results_dir)
+    config_path = results_dir / name / "run_config.json"
+    output = results_dir / name / "evaluations.jsonl"
     selected = set(responses if ids is None else ids)
     if not selected or selected - responses.keys():
         raise ValueError("선택한 문항의 응답이 없습니다. 답변 수집 결과를 확인하세요.")
-    if stage == "faithfulness" and output.exists() and not resume and not dry_run:
-        raise FileExistsError("채점 기록이 있습니다. --resume으로 미완료 문항만 실행하세요.")
-    if stage != "faithfulness" and not output.is_file():
+    if stage in {"correctness", "readability"} and not output.is_file():
         raise FileNotFoundError("먼저 --stage faithfulness부터 순서대로 채점하세요.")
     if resume and not output.is_file():
         raise FileNotFoundError("재개할 채점 기록이 없습니다. 처음 실행할 때는 --resume을 빼세요.")
-    records = _previous(output, responses) if resume or stage != "faithfulness" else {}
-    if stage != "faithfulness":
+    if stage == "metrics":
+        unfinished = {qid for qid in selected if responses[qid]["status"] not in runner.FINISHED}
+        if unfinished:
+            print(f"답변 수집이 끝나지 않은 {len(unfinished)}문항은 건너뜁니다.")
+        selected -= unfinished
+    elif stage != "faithfulness":
         prerequisite = _is_correct if stage == "readability" else _passed_faithfulness
         eligible = {
             qid for qid in selected if qid in records and prerequisite(records[qid])
@@ -179,17 +279,25 @@ def _run(
             condition = "정답 판정" if stage == "readability" else "충실성 통과"
             print(f"{condition} 기록이 없는 {len(selected - eligible)}문항은 건너뜁니다.")
         selected = eligible
-        if not resume and not dry_run and any(stage in records[qid] for qid in selected):
-            raise FileExistsError("해당 단계의 채점 기록이 있습니다. --resume으로 재개하세요.")
+    existing = records if stage == "faithfulness" else selected
+    if not resume and not dry_run and any(stage in records.get(qid, {}) for qid in existing):
+        raise FileExistsError("해당 단계의 채점 기록이 있습니다. --resume으로 재개하세요.")
 
     pending = []
     for qid in questions:
         if qid not in selected:
             continue
         previous = records.get(qid, {}).get(stage)
-        if previous is None or previous["status"] == "failed" or (dry_run and not resume):
+        ready = (
+            stage == "metrics" and previous is not None
+            and previous["status"] == "pending" and records[qid]["verdict"] is not None
+        )
+        if previous is None or previous["status"] == "failed" or ready or (dry_run and not resume):
             pending.append(qid)
     pending = pending[:limit]
+    if stage == "metrics":
+        _measure(output, config, questions, responses, records, pending, dry_run)
+        return records
 
     # 유실된 생성 입력이 있으면 유료 호출을 시작하기 전에 알린다.
     module = STAGES[stage]
@@ -217,19 +325,8 @@ def _run(
         return records
 
     if any(responses[qid]["status"] == "completed" for qid in pending):
-        settings = judge_settings(template)
-        if stage == "correctness":
-            settings["criteria_version"] = 1
-            settings["subquestions"] = {
-                key: correctness.subquestions(q) for key, q in questions.items()
-                if _part_count(q) > 1
-            }
-        elif stage == "readability":
-            settings["criteria_version"] = 1
-            settings["summary_conciseness_weight"] = readability.SUMMARY_WEIGHT
+        settings = stage_settings(stage, template, config, questions)
         judges = config.setdefault("judges", {})
-        if stage in judges and judges[stage] != settings:
-            raise ValueError("채점 모델, 주소, 프롬프트 또는 기준이 변경됐습니다. 새 실험을 사용하세요.")
         if stage not in judges:
             judges[stage] = settings
             runner._write(config_path, json.dumps(config, ensure_ascii=False, indent=2))
@@ -254,11 +351,7 @@ def _run(
                 result = module.stage_record(call)
 
         records[qid] = _store_result(stage, result, records.get(qid, {}), questions[qid], row)
-        lines = (
-            json.dumps(records[key], ensure_ascii=False, allow_nan=False) + "\n"
-            for key in questions if key in records
-        )
-        runner._write(output, "".join(lines))
+        _save(output, questions, records)
         print(f"[{qid}] {_message(stage, result)}", flush=True)
         if fatal is not None:
             raise fatal
@@ -277,14 +370,18 @@ def run_readability(name: str, **options) -> dict[str, dict]:
     return _run(name, "readability", **options)
 
 
+def run_metrics(name: str, **options) -> dict[str, dict]:
+    return _run(name, "metrics", **options)
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="저장한 응답의 충실성, 정답 조건 또는 가독성을 채점합니다.")
+    parser = argparse.ArgumentParser(description="저장한 응답을 채점하거나 근거 품질과 Recall@5를 계산합니다.")
     parser.add_argument("--run", required=True, help="답변을 수집한 실험명")
-    parser.add_argument("--stage", required=True, choices=list(STAGES))
+    parser.add_argument("--stage", required=True, choices=[*STAGES, "metrics"])
     parser.add_argument("--ids", nargs="+", help="선택할 문항 ID 목록")
     parser.add_argument("--limit", type=int, help="처리할 최대 문항 수")
     parser.add_argument("--resume", action="store_true", help="미완료 문항부터 재개")
-    parser.add_argument("--dry-run", action="store_true", help="모델 호출과 저장 없이 입력만 출력")
+    parser.add_argument("--dry-run", action="store_true", help="호출과 저장 없이 채점 입력 또는 계산 결과 출력")
     args = parser.parse_args()
     try:
         records = _run(
@@ -300,7 +397,8 @@ def main() -> None:
         if "failed" in statuses:
             raise SystemExit("채점 실패 문항이 있습니다. --resume으로 재개하세요.")
         print(f"{args.stage} 누적 완료 {statuses.count('completed')}건, "
-              f"생략 {statuses.count('skipped')}건, 검수 대기 {statuses.count('needs_review')}건")
+              f"생략 {statuses.count('skipped')}건, 검수 대기 {statuses.count('needs_review')}건, "
+              f"판정 대기 {statuses.count('pending')}건")
 
 
 if __name__ == "__main__":

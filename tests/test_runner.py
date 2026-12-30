@@ -10,7 +10,30 @@ from threading import Event, Thread
 from unittest.mock import patch
 
 from app.vector_store import save_index
-from evaluation import judge, runner
+from evaluation import judge, metrics, pipeline, runner
+
+
+def mock_grade(request):
+    stage = request["response_format"]["json_schema"]["name"]
+    data = json.loads(request["messages"][1]["content"])
+    if stage == "faithfulness":
+        return {"has_factual_claim": True, "unsupported_claims": []}
+    if stage == "correctness":
+        parts = []
+        for part in data["criteria"]["subquestions"]:
+            checks = [{"criterion": c, "errors": []} for c in part["checks"]]
+            checks[0]["fact_results"] = dict.fromkeys(part["fact_ids"], True)
+            parts.append({"id": part["id"], "checks": checks})
+        return {"subquestions": parts, "review_reason": None}
+    score = {"score": 2, "reason": None}
+    return {
+        "conclusion_first": [{"subquestion_id": p["id"], **score} for p in data["subquestions"]],
+        "conciseness": score, "structure": score,
+        "clarity": {
+            "difficult_vocabulary": False, "complex_sentences": False,
+            "excessive_omission": False, "reason": None,
+        },
+    }
 
 
 class StubAPI(BaseHTTPRequestHandler):
@@ -34,7 +57,7 @@ class StubAPI(BaseHTTPRequestHandler):
             }
         else:
             if request["model"] == "mock-terra":
-                answer = {"unsupported_claims": []}
+                answer = mock_grade(request)
             else:
                 answer = {"answerable": True, "answer": "테스트 답변", "citation_ids": [1]}
             payload = {
@@ -200,3 +223,89 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(len(self.server.requests), 60)
         for row, request in zip(rows, self.server.requests[::2], strict=True):
             self.assertEqual(request["input"], [row["question"]])
+
+    def prepare_pipeline(self):
+        pages = metrics.load_pages()
+        self.enterContext(patch("evaluation.metrics.load_pages", return_value=pages))
+        source = "national_rd_innovation_act.pdf"
+        save_index([{
+            "source": source, "page": 6, "chunk_id": "sample", "start": 0,
+            "text": pages[source, 6][:500], "embedding": [1, 0],
+        }], self.index)
+        return {"index_dir": self.index, "results_dir": self.results}
+
+    def test_pipeline_preview_limit_resume_and_full_report(self):
+        options = self.prepare_pipeline()
+        plan = pipeline.run("trial", dry_run=True, limit=1, **options)
+        self.assertEqual(plan, {"Q01": "response"})
+        self.assertFalse(self.output.exists())
+        self.assertFalse(self.server.requests)
+        with patch.dict(os.environ, {"JUDGE_MODEL": ""}), self.assertRaises(ValueError):
+            pipeline.run("trial", limit=1, **options)
+        with patch("evaluation.metrics.load_pages", return_value={}), self.assertRaisesRegex(
+            ValueError, "Q01"
+        ):
+            pipeline.run("trial", limit=1, **options)
+        self.assertFalse(self.server.requests)
+        partial = pipeline.run("trial", limit=1, **options)
+        self.assertEqual(partial["summary"]["correct"], 1)
+        self.assertIsNone(partial["ranking_key"])
+        self.assertEqual(len(self.server.requests), 5)
+        with self.assertRaises(FileExistsError):
+            pipeline.run("trial", **options)
+        with patch.dict(os.environ, {"JUDGE_MODEL": "other"}), self.assertRaises(ValueError):
+            pipeline.run("trial", resume=True, **options)
+        self.assertEqual(len(self.server.requests), 5)
+        done = pipeline.run("trial", resume=True, **options)
+        self.assertEqual(done["status"], "completed")
+        self.assertEqual(done["summary"]["correct"], 30)
+        self.assertEqual(done["summary"]["metrics"]["recall_at_5"]["count"], 28)
+        self.assertEqual(len(self.server.requests), 150)
+        self.assertEqual(json.loads((self.output / "report.json").read_text(encoding="utf-8")), done)
+        self.assertEqual(pipeline.run("trial", resume=True, **options), done)
+        self.assertEqual(len(self.server.requests), 150)
+
+    def test_pipeline_reuses_collected_responses_and_retries_failed_stage(self):
+        options = self.prepare_pipeline()
+        runner.run("trial", limit=2, **options)
+        self.server.statuses = [200, 503, 503, 503]
+        partial = pipeline.run("trial", resume=True, limit=1, **options)
+        self.assertIn("correctness.failed", partial["incomplete"]["Q01"])
+        self.assertEqual(len(self.server.requests), 8)
+        self.assertEqual(len(self.responses()), 2)
+        plan = pipeline.run("trial", resume=True, limit=2, dry_run=True, **options)
+        self.assertEqual(plan, {"Q01": "correctness", "Q02": "faithfulness"})
+        resumed = pipeline.run("trial", resume=True, limit=1, **options)
+        self.assertEqual(resumed["summary"]["correct"], 1)
+        self.assertEqual(len(self.server.requests), 10)
+        self.assertNotIn("Q01", resumed["incomplete"])
+
+    def test_pipeline_does_not_grade_a_generation_error(self):
+        options = self.prepare_pipeline()
+        self.server.statuses = [503, 503, 503]
+        partial = pipeline.run("trial", limit=2, **options)
+        self.assertEqual(partial["incomplete"]["Q01"], ["response.execution_error"])
+        self.assertEqual(partial["summary"]["correct"], 1)
+        self.assertEqual(len(self.server.requests), 8)
+        resumed = pipeline.run("trial", resume=True, limit=1, **options)
+        self.assertEqual(resumed["summary"]["correct"], 2)
+        self.assertEqual(len(self.server.requests), 13)
+
+    def test_pipeline_cli_distinguishes_limit_from_error(self):
+        argv = ["evaluation.pipeline", "--run", "trial", "--limit", "1"]
+        with patch("sys.argv", argv), patch("evaluation.pipeline.run") as execute:
+            execute.return_value = {"incomplete": {"Q02": ["faithfulness.missing"]}}
+            pipeline.main()
+            execute.return_value = {"incomplete": {"Q01": ["correctness.needs_review"]}}
+            with self.assertRaises(SystemExit):
+                pipeline.main()
+
+    def test_pipeline_timeout_and_review_do_not_trigger_paid_retries(self):
+        self.assertEqual(pipeline._next_step({"status": "timeout"}, {}), "faithfulness")
+        review = {
+            "faithfulness": {"status": "completed", "passed": True, "unsupported_claims": []},
+            "correctness": {"status": "needs_review"}, "verdict": None,
+        }
+        self.assertEqual(pipeline._next_step({"status": "completed"}, review), "metrics")
+        review["metrics"] = {"status": "pending"}
+        self.assertIsNone(pipeline._next_step({"status": "completed"}, review))

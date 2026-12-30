@@ -39,13 +39,22 @@ def readability():
 
 
 class JudgeSchemaTest(unittest.TestCase):
+    def test_false_claim_flag_only_accepts_an_empty_list(self):
+        data = {"has_factual_claim": False, "unsupported_claims": []}
+        self.assertTrue(FaithfulnessResult.model_validate(data).passed)
+        data["unsupported_claims"].append({"claim": "30일", "reason": "근거 없음"})
+        with self.assertRaises(ValueError):
+            FaithfulnessResult.model_validate(data)
+
     def test_claims_must_be_verbatim_and_nonempty(self):
         for quote in ("신청 기한은 30일", "   "):
             with self.assertRaises(ValueError):
                 parse_result("faithfulness", json.dumps({
+                    "has_factual_claim": True,
                     "unsupported_claims": [{"claim": quote, "reason": "기한 없음"}],
                 }), answer="신청 기한은 20일입니다.", parts=[])
         result = parse_result("faithfulness", json.dumps({
+            "has_factual_claim": True,
             "unsupported_claims": [{"claim": "20일", "reason": "기한 없음"}],
         }), answer="신청 기한은 20일입니다.", parts=[])
         self.assertFalse(result.passed)
@@ -159,7 +168,7 @@ class JudgeClientTest(unittest.TestCase):
         return record
 
     def test_combined_retry_budget_and_usage(self):
-        self.replies = [429, "broken json", '{"unsupported_claims":[]}']
+        self.replies = [429, "broken json", '{"has_factual_claim":true,"unsupported_claims":[]}']
         record = self.evaluate()
         self.assertIsInstance(record.raw_result, FaithfulnessResult)
         self.assertTrue(record.raw_result.passed)
@@ -182,7 +191,9 @@ class JudgeClientTest(unittest.TestCase):
     def test_transient_and_invalid_results_are_not_verdicts(self):
         self.replies = [
             httpx2.ConnectError("test-secret"), 503,
-            json.dumps({"unsupported_claims": [{"claim": "없는 발췌", "reason": "근거 없음"}]}),
+            json.dumps({"has_factual_claim": True, "unsupported_claims": [
+                {"claim": "없는 발췌", "reason": "근거 없음"},
+            ]}),
         ]
         record = self.evaluate()
         self.assertEqual(record.status, "failed")
@@ -192,7 +203,7 @@ class JudgeClientTest(unittest.TestCase):
         self.assertNotIn("test-secret", record.model_dump_json())
 
     def test_valid_negative_verdict_is_not_retried(self):
-        self.replies = [json.dumps({"unsupported_claims": [
+        self.replies = [json.dumps({"has_factual_claim": True, "unsupported_claims": [
             {"claim": "답변", "reason": "제공된 원문에서 확인할 수 없음"},
         ]})]
         record = self.evaluate()
@@ -202,7 +213,7 @@ class JudgeClientTest(unittest.TestCase):
         self.wait.assert_not_called()
 
     def test_validation_failure_is_recorded_and_retried(self):
-        self.replies = ['{"unsupported_claims":null}'] * 3
+        self.replies = ['{"has_factual_claim":true,"unsupported_claims":null}'] * 3
         record = self.evaluate()
         self.assertEqual(record.status, "failed")
         self.assertEqual(record.error["fields"], [["unsupported_claims"]])

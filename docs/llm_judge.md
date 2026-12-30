@@ -1,6 +1,6 @@
 # LLM-as-a-Judge 채점 설계
 
-[골든 셋 30문항](../data/evaluation/golden_set.json)에 대해 저장한 답변을 GPT-6 Terra로 채점한다. 현재 [답변 수집](../evaluation/runner.py), [결과 검증](../evaluation/schemas.py), [단일 단계 호출](../evaluation/client.py), [세 단계의 독립 실행과 결과 저장](../evaluation/judge.py)까지 구현했다. 근거 품질, Recall@5 계산과 리포트 집계는 후속 구현 범위다. 아래 JSON은 가상 예시다.
+[골든 셋 30문항](../data/evaluation/golden_set.json)에 대해 저장한 답변을 GPT-6 Terra로 채점한다. 현재 [답변 수집](../evaluation/runner.py), [결과 검증](../evaluation/schemas.py), [단일 단계 호출](../evaluation/client.py), [세 단계의 독립 실행과 결과 저장](../evaluation/judge.py), [근거 품질과 Recall@5 계산](../evaluation/metrics.py), [리포트 집계](../evaluation/report.py)까지 구현했다. 아래 JSON은 가상 예시다.
 
 | 확인할 내용 | 문서 |
 |---|---|
@@ -69,6 +69,7 @@ responses.jsonl
 
 ```json
 {
+  "has_factual_claim": true,
   "unsupported_claims": [
     {
       "claim": "신청 기한은 30일입니다.",
@@ -78,7 +79,7 @@ responses.jsonl
 }
 ```
 
-Python은 검증을 통과한 `unsupported_claims`가 비었을 때만 `passed = true`로 기록한다. 사실적 주장이 전혀 없어도 통과한다. 과잉 거절 여부는 2단계에서 확인한다.
+Python은 검증을 통과한 `unsupported_claims`가 비었을 때만 `passed = true`로 기록한다. 사실적 주장이 전혀 없어도 통과한다. 과잉 거절 여부는 2단계에서 확인한다. `has_factual_claim`은 근거 충족 여부와 별개로 사실적 주장이 하나라도 있는지를 나타내며 환각률의 분모를 정할 때 사용한다. 이 필드 추가로 1단계 프롬프트가 바뀌었으므로 이전 프롬프트로 채점한 실험과 새 채점을 섞지 않는다.
 
 한 건이라도 있으면 `unsupported_claim`으로 기록하고 **치명적 오답**으로 확정한다. 세부 질문별 2단계 판정과 가독성은 `skipped`로 남긴다. 모범 답안과 숫자가 일치해도 같은 규칙을 적용한다. 반대로 등록된 위치와 달라도 전달된 다른 조항이 주장을 충분히 뒷받침하면 통과한다. 지정 근거를 찾았는지는 Recall@5로 구분한다.
 
@@ -306,7 +307,7 @@ Q03의 기산점 F1만 빠졌고 F2는 정확하게 답한 경우다. 적용되�
 | 대상 | 검증에 실패하는 경우 |
 |---|---|
 | 모든 단계 | JSON 파싱 실패, 필수 필드 누락, 잘못된 자료형, 빈 필수 문자열 |
-| 충실성 | `unsupported_claims`가 배열이 아니거나, 항목의 `claim`이 최종 답변에 그대로 존재하지 않거나, `reason`이 비어 있음 |
+| 충실성 | `has_factual_claim`이 불리언이 아니거나 거짓인데 실패 주장이 있음. `unsupported_claims`가 배열이 아니거나, 항목의 `claim`이 최종 답변에 그대로 존재하지 않거나, `reason`이 비어 있음 |
 | 정답 조건 | 기대한 세부 질문·평가 항목·필수 사실 ID의 누락, 중복 또는 임의 추가. 정의되지 않은 오류 유형, 잘못된 위험도, 이유 누락, 사실 실패와 오류 기록 간 모순 |
 | 가독성 | 두괄식 ID 불일치, 0·1·2 외의 점수, 명료성 불리언 누락·형식 오류, 감점 사유 누락, 만점 항목에 사유가 존재함 |
 
@@ -330,10 +331,10 @@ Q03의 기산점 F1만 빠졌고 F2는 정확하게 답한 경우다. 적용되�
 |---|---|
 | `run_config.json` | `judges` 아래 단계별로 모델명, 주소의 해시와 지침 파일의 해시를 기록한다. 2단계에는 채점 기준 버전과 복합 문항의 세부 질문 연결 정보, 3단계에는 채점 기준 버전과 요약형 간결성 가중치를 저장한다. |
 | `responses.jsonl` | 기존 문항별 생성 입력, 검색 청크, 응답, 소요 시간, 오류를 재사용한다. |
-| `evaluations.jsonl` | 채점 시 문항 ID당 한 줄을 유지한다. 각 단계가 끝날 때마다 해당 기록을 갱신한다. |
-| `report.json` | 판정별 문항 수, 오류 원인, 지표별 평균과 대상 수, 소요 시간과 토큰 사용량을 집계할 계획이다. |
+| `evaluations.jsonl` | 채점 시 문항 ID당 한 줄을 유지한다. 각 단계의 판정과 `metrics`의 근거 품질 및 Recall@5를 같은 줄에 기록한다. |
+| `report.json` | 판정별 문항 수, 오류 원인, 지표별 평균과 대상 수, 소요 시간과 토큰 사용량을 [집계](evaluation.md#실험-리포트)한다. |
 
-1단계는 문항별로 `response_sha256`에 답변 수집 기록의 해시를 저장한다. 재개 시 이미 채점한 응답이 바뀌었거나 호출 설정이 달라진 경우 기존 실험에 새 판정을 섞지 않는다. 채점 실패 후 재개하면 이전 시도는 `previous_failures`에 남긴다. 완료·생략·검수 대기 문항은 자동 재시도하지 않는다. 2단계의 문항별 `prompt_version`은 실제 조합된 지침의 해시이므로 실행 설정에 저장된 전체 지침 파일의 해시와 구별한다.
+1단계 또는 지표 계산 중 먼저 실행한 단계에서 문항별로 `response_sha256`에 답변 수집 기록의 해시를 저장한다. 재개 시 이미 채점한 응답이 바뀌었거나 호출 설정이 달라진 경우 기존 실험에 새 판정을 섞지 않는다. 채점 실패 후 재개하면 이전 시도는 `previous_failures`에 남긴다. 완료·생략·검수 대기 문항은 자동 재시도하지 않는다. 2단계의 문항별 `prompt_version`은 실제 조합된 지침의 해시이므로 실행 설정에 저장된 전체 지침 파일의 해시와 구별한다.
 
 ### 문항별 기록
 
@@ -358,6 +359,7 @@ Q03의 기산점 F1만 빠졌고 F2는 정확하게 답한 경우다. 적용되�
   "faithfulness": {
     "status": "completed",
     "passed": true,
+    "has_factual_claim": true,
     "unsupported_claims": []
   },
   "correctness": {

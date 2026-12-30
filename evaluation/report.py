@@ -1,0 +1,278 @@
+"""저장된 실험 한 건의 판정, 점수, 시간과 API 사용량을 집계한다."""
+
+import argparse
+import json
+from collections import Counter, defaultdict
+from math import ceil
+from pathlib import Path
+from statistics import fmean, median
+
+from evaluation import judge, runner
+from evaluation.client import _total_usage
+
+
+WEIGHTS = {"readability": 0.2, "evidence_quality": 0.4, "recall_at_5": 0.4}
+VERDICTS = ("correct", "critical_error", "non_critical_error")
+
+
+def _primary(response: dict, record: dict, issues: list[str]) -> tuple[str | None, set[str]]:
+    status = response.get("status", "missing")
+    if status not in runner.FINISHED:
+        issues.append(f"response.{status}")
+        return None, set()
+    if status == "timeout":
+        if record.get("verdict") not in (None, "non_critical_error"):
+            raise ValueError("시간 초과 판정이 일치하지 않습니다.")
+        return "non_critical_error", {"timeout"}
+
+    for stage in ("faithfulness", "correctness"):
+        step = record.get(stage, {})
+        if step.get("status") != "completed":
+            if record.get("verdict") is not None:
+                raise ValueError("미완료 채점에 최종 판정이 있습니다.")
+            issues.append(f"{stage}.{step.get('status', 'missing')}")
+            return None, set()
+        if stage == "faithfulness" and not judge._passed_faithfulness(record):
+            if record.get("verdict") != "critical_error":
+                raise ValueError("충실성 실패는 치명적 오답입니다.")
+            return "critical_error", {"unsupported_claim"}
+
+    judge._is_correct(record)  # 2단계의 통과 여부와 최종 판정의 일치 여부도 확인한다.
+    causes = {
+        error["type"]
+        for part in record["correctness"]["subquestions"]
+        for check in part["checks"]
+        for error in check["errors"]
+    }
+    return record["verdict"], causes
+
+
+def _item(q: dict, response: dict, record: dict) -> dict:
+    issues = []
+    verdict, causes = _primary(response, record, issues)
+    metrics = record.get("metrics", {})
+    targets = {}
+    if verdict == "correct":
+        targets["readability"] = record.get("readability", {})
+        if q["evidence"]:
+            targets["evidence_quality"] = metrics.get("evidence_quality", {})
+    if q["evidence"] and response.get("status") in runner.FINISHED:
+        targets["recall_at_5"] = metrics.get("recall_at_5", {})
+
+    scores = {}
+    for name, step in targets.items():
+        if step.get("status") != "completed":
+            issues.append(f"{name}.{step.get('status', 'missing')}")
+            continue
+        value = step["normalized_score" if name == "readability" else "score"]
+        if type(value) not in (int, float) or not 0 <= value <= 100:
+            raise ValueError(f"{name} 점수가 0~100 범위를 벗어났습니다.")
+        scores[name] = value
+
+    has_claim = record.get("faithfulness", {}).get("has_factual_claim")
+    if causes & {"unsupported_claim", "false_claim"}:
+        # 2단계에서 거짓 주장을 발견한 경우도 환각률 분모에 포함한다.
+        has_claim = True
+    return {
+        "id": q["id"], "question_type": q["question_type"],
+        "difficulty": q["metadata"]["difficulty"], "expected_behavior": q["expected_behavior"],
+        "verdict": verdict, "causes": sorted(causes), "scores": scores, "issues": issues,
+        "has_factual_claim": has_claim,
+    }
+
+
+def _summary(items: list[dict], *, overall: bool = False) -> dict:
+    counts = Counter(item["verdict"] for item in items)
+    complete = not any(item["issues"] for item in items)
+    metrics = {}
+    for key in WEIGHTS:
+        values = [item["scores"][key] for item in items if key in item["scores"]]
+        # 0건을 0점으로 환산하는 규칙은 전체 골든 셋의 평가가 끝난 경우에만 적용한다.
+        mean = fmean(values) if values else (0 if overall and complete else None)
+        metrics[key] = {"count": len(values), "mean": mean}
+    result = {
+        "total": len(items), **{key: counts[key] for key in VERDICTS},
+        "unjudged": counts[None],
+        "accuracy_pct": None if counts[None] else 100 * counts["correct"] / len(items),
+        "metrics": metrics,
+    }
+    if overall:
+        result["secondary_score"] = (
+            sum(weight * metrics[key]["mean"] for key, weight in WEIGHTS.items())
+            if complete else None
+        )
+    return result
+
+
+def _groups(items: list[dict], field: str) -> dict:
+    groups = defaultdict(list)
+    for item in items:
+        groups[item[field]].append(item)
+    return {name: _summary(group) for name, group in groups.items()}
+
+
+def _rate(numerator: int, denominator: int | None, complete: bool) -> dict:
+    return {
+        "numerator": numerator, "denominator": denominator,
+        "percent": 100 * numerator / denominator if complete and denominator else None,
+    }
+
+
+def _diagnostics(items: list[dict]) -> dict:
+    by_cause = defaultdict(list)
+    for item in items:
+        for cause in item["causes"]:
+            by_cause[cause].append(item["id"])
+    answered = [i for i in items if "timeout" not in i["causes"]]
+    unknown = [i["id"] for i in answered if i["has_factual_claim"] is None]
+    factual = None if unknown else sum(i["has_factual_claim"] for i in answered)
+    hallucinated = set(by_cause.get("unsupported_claim", [])) | set(by_cause.get("false_claim", []))
+    answerable = [i for i in items if i["expected_behavior"] in {"answer", "partial_answer"}]
+    refusals = sum("over_refusal" in i["causes"] for i in answerable)
+    return {
+        "timeout_count": len(by_cause.get("timeout", [])),
+        "unsupported_claim_count": len(by_cause.get("unsupported_claim", [])),
+        "by_cause": {key: {"count": len(ids), "ids": ids} for key, ids in by_cause.items()},
+        "hallucination_rate": _rate(
+            len(hallucinated), factual, all(i["verdict"] for i in answered)
+        ),
+        "unknown_claim_ids": unknown,
+        "over_refusal_rate": _rate(refusals, len(answerable), all(i["verdict"] for i in answerable)),
+    }
+
+
+def _time_stats(values: list[float | None]) -> dict:
+    times = sorted(v for v in values if v is not None)
+    return {
+        "count": len(times), "total": sum(times) if times else None,
+        "mean": fmean(times) if times else None, "median": median(times) if times else None,
+        "p95": times[ceil(len(times) * 0.95) - 1] if times else None,
+    }
+
+
+def _resources(responses: dict, records: dict) -> dict:
+    times = defaultdict(list)
+    calls = defaultdict(list)
+    for row in responses.values():
+        for call in row.get("api_calls", []):
+            calls[call["stage"]].append(call)
+        if row["status"] not in runner.FINISHED:
+            continue
+        timing = row.get("timings_ms", {})
+        times["response"].append(timing.get("total"))
+        for group in ("retrieval", "generation"):
+            for name, ms in timing.get(group, {}).items():
+                times[f"{group}.{name}"].append(ms)
+
+    for record in records.values():
+        # 단계의 elapsed_ms에 이미 포함된 내부 재시도와 대기는 다시 더하지 않는다.
+        stages = [*record.get("previous_failures", [])]
+        stages.extend(record[name] for name in judge.STAGES if name in record)
+        elapsed = []
+        for stage in stages:
+            if "stage" in stage and stage.get("elapsed_ms") is not None:
+                times[stage["stage"]].append(stage["elapsed_ms"])
+                elapsed.append(stage["elapsed_ms"])
+            for call in stage.get("api_calls", []):
+                calls[call["stage"]].append(call)
+        metric_time = record.get("metrics", {}).get("elapsed_ms")
+        times["metrics"].append(metric_time)
+        if metric_time is not None:
+            elapsed.append(metric_time)
+        if elapsed:
+            times["evaluation"].append(sum(elapsed))
+
+    def usage(entries: list[dict]) -> dict:
+        return {
+            "calls": len(entries),
+            "calls_without_usage": sum(not call.get("usage") for call in entries),
+            **_total_usage(entries),
+        }
+
+    return {
+        "timings_ms": {name: _time_stats(values) for name, values in times.items()},
+        "api_usage": {
+            "by_stage": {name: usage(entries) for name, entries in calls.items()},
+            "total": usage([call for entries in calls.values() for call in entries]),
+        },
+    }
+
+
+def build_report(config: dict, questions: dict, responses: dict, records: dict) -> dict:
+    items = []
+    for qid, q in questions.items():
+        try:
+            items.append(_item(q, responses.get(qid, {}), records.get(qid, {})))
+        except (ValueError, KeyError, TypeError) as exc:
+            raise ValueError(f"{qid}의 집계 입력 오류. {exc}") from exc
+    pending = {i["id"]: i["issues"] for i in items if i["issues"]}
+    summary = _summary(items, overall=True)
+    return {
+        "run_name": config["run_name"], "status": "incomplete" if pending else "completed",
+        "settings": {
+            "golden_set_sha256": config["settings"]["golden_set_sha256"],
+            "timeout_s": config["settings"].get("timeout_s"),
+            "top_k": config["settings"].get("top_k"),
+            "generation_model": config["settings"].get("generation_model"),
+            "embedding_model": config["settings"].get("embedding_model"),
+            "judge_models": {key: v["model"] for key, v in config.get("judges", {}).items()},
+            "metrics": config.get("metrics"), "weights": WEIGHTS,
+        },
+        "summary": summary,
+        "ranking_key": None if pending else [
+            summary["critical_error"], -summary["correct"], -summary["secondary_score"],
+        ],
+        "by_question_type": _groups(items, "question_type"),
+        "by_difficulty": _groups(items, "difficulty"),
+        "diagnostics": _diagnostics(items), "incomplete": pending,
+        "index_load_ms": config.get("index_load_ms"),
+        **_resources(responses, records),
+        "questions": items,
+    }
+
+
+def run(
+    name: str, *, golden_set: Path = runner.GOLDEN_SET, results_dir: Path = runner.RESULTS,
+    dry_run: bool = False,
+) -> dict:
+    report = build_report(*judge.load_run(name, golden_set, results_dir))
+    content = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False)
+    if not dry_run:
+        runner._write(results_dir / name / "report.json", content + "\n")
+    return report
+
+
+def print_summary(report: dict, path: Path) -> None:
+    summary = report["summary"]
+    print(f"전체 {summary['total']}문항, 정답 {summary['correct']}건, "
+          f"치명적 오답 {summary['critical_error']}건, 비치명적 오답 {summary['non_critical_error']}건")
+    for name, metric in summary["metrics"].items():
+        mean = metric["mean"]
+        score = f"{mean:.2f}점" if mean is not None else "미산출"
+        print(f"{name} {score} ({metric['count']}건)")
+    print(f"저장 위치 {path}")
+    if report["incomplete"]:
+        print(f"미완료 {len(report['incomplete'])}문항이 있어 종합 점수를 보류했습니다.")
+    else:
+        print(f"2차 종합 점수 {summary['secondary_score']:.2f}점")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="저장된 실험의 성적과 사용량을 집계합니다.")
+    parser.add_argument("--run", required=True, help="실험명")
+    parser.add_argument("--dry-run", action="store_true", help="파일을 쓰지 않고 리포트 전체 출력")
+    args = parser.parse_args()
+    try:
+        report = run(args.run, dry_run=args.dry_run)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise SystemExit(str(exc)) from None
+    if args.dry_run:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return
+    print_summary(report, runner.RESULTS / args.run / "report.json")
+    if report["incomplete"]:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()
