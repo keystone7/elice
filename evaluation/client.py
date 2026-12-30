@@ -75,6 +75,16 @@ def _settings() -> tuple[str, str, str]:
     return key, url, model
 
 
+def judge_settings(prompt: str) -> dict:
+    """재개 시 비교할 설정만 노출한다. 인증 정보와 실제 주소는 저장하지 않는다."""
+    _, url, model = _settings()
+    return {
+        "model": model,
+        "endpoint_sha256": hashlib.sha256(url.encode()).hexdigest(),
+        "prompt_version": hashlib.sha256(prompt.encode()).hexdigest(),
+    }
+
+
 def _response_format(stage: Stage, parts: list[PartSpec]) -> dict:
     schema = RESULT_TYPES[stage].model_json_schema()
     if stage == "correctness":

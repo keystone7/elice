@@ -10,7 +10,7 @@ from threading import Event, Thread
 from unittest.mock import patch
 
 from app.vector_store import save_index
-from evaluation import runner
+from evaluation import judge, runner
 
 
 class StubAPI(BaseHTTPRequestHandler):
@@ -33,7 +33,10 @@ class StubAPI(BaseHTTPRequestHandler):
                 "usage": {"prompt_tokens": 4, "total_tokens": 4},
             }
         else:
-            answer = {"answerable": True, "answer": "테스트 답변", "citation_ids": [1]}
+            if request["model"] == "mock-terra":
+                answer = {"unsupported_claims": []}
+            else:
+                answer = {"answerable": True, "answer": "테스트 답변", "citation_ids": [1]}
             payload = {
                 "id": "test", "object": "chat.completion", "created": 1,
                 "model": request["model"],
@@ -67,6 +70,7 @@ class RunnerTest(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {
             "EMBEDDING_BASE_URL": url, "LLM_BASE_URL": url, "API_KEY": "test-secret",
             "EMBEDDING_MODEL": "mock-embedding", "LLM_MODEL": "mock-llm",
+            "JUDGE_BASE_URL": url, "JUDGE_MODEL": "mock-terra", "JUDGE_API_KEY": "test-secret",
             "NO_PROXY": "127.0.0.1",
         }))
         self.golden = root / "golden.json"
@@ -116,6 +120,24 @@ class RunnerTest(unittest.TestCase):
         self.golden.write_text(self.golden.read_text(encoding="utf-8") + " ", encoding="utf-8")
         with self.assertRaises(ValueError):
             self.execute(resume=True)
+
+    def test_faithfulness_reuses_actual_runner_output(self):
+        self.execute(limit=1)
+        options = {"golden_set": self.golden, "results_dir": self.results}
+        records = judge.run_faithfulness("trial", **options)
+        self.assertTrue(records["Q1"]["faithfulness"]["passed"])
+        self.assertEqual(len(self.server.requests), 3)
+        generated = json.loads(self.server.requests[1]["messages"][1]["content"])
+        evaluated = json.loads(self.server.requests[2]["messages"][1]["content"])
+        self.assertEqual(evaluated, {
+            "question": generated["question"], "chunks": generated["documents"],
+            "answer": self.responses()[0]["response"]["answer"],
+        })
+        self.assertNotIn("hidden-gold", json.dumps(self.server.requests))
+        self.execute(resume=True)
+        records = judge.run_faithfulness("trial", resume=True, **options)
+        self.assertEqual(len(records), 3)
+        self.assertEqual(len(self.server.requests), 9)
 
     def test_timeout_interrupts_worker_and_preserves_search(self):
         self.server.statuses = ["block", 200, "block"]
