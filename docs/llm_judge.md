@@ -1,6 +1,6 @@
 # LLM-as-a-Judge 채점 설계
 
-[골든 셋 30문항](../data/evaluation/golden_set.json)에 대해 저장한 답변을 GPT-6 Terra로 채점한다. 이 문서는 **채점기 구현 전 설계**다. 현재 [실행기](../evaluation/runner.py)는 답변과 실행 기록을 수집한다. 아래 JSON은 입출력 형식 예시이며 실제 채점 결과는 없다.
+[골든 셋 30문항](../data/evaluation/golden_set.json)에 대해 저장한 답변을 GPT-6 Terra로 채점한다. 현재 [실행기](../evaluation/runner.py)의 답변 수집, [세 단계의 결과 검증](../evaluation/schemas.py), [단일 단계 호출](../evaluation/client.py)까지 구현했다. 문항별 프롬프트 구성, 단계 간 실행 제어, 파일 저장과 집계는 후속 구현 범위다. 아래 JSON은 가상 예시다.
 
 | 확인할 내용 | 문서 |
 |---|---|
@@ -194,12 +194,34 @@ Python은 검증된 오류 중 `critical`이 하나라도 있으면 치명적 �
 
 1단계는 [실패한 주장 목록](#3-검색-근거-충실성)만 출력한다. 아래 예시는 2·3단계의 **서로 다른 가상 응답**이다. Terra는 `passed`, 최종 `verdict`, 가중 점수를 출력하지 않는다. Python이 한 번만 계산해 상태와 값이 서로 어긋나는 경우를 줄인다.
 
+### 공통 호출 인터페이스
+
+`call_judge(stage, prompt=..., data=..., parts=...)`는 한 문항의 한 단계만 실행한다. `prompt`에는 조합된 평가 지침을, `data`에는 해당 단계에 공개할 데이터만 담는다. 모든 단계는 `data["answer"]`에 최종 답변을 받는다. 프롬프트 전문과 SHA-256 해시를 기록해 실제 지침이 달라졌는지 비교한다.
+
+| `stage` | 검증에 사용하는 값 | 성공 시 `JudgeCall.raw_result` |
+|---|---|---|
+| `faithfulness` | 최종 답변과 발췌문 대조. `parts` 생략 | `FaithfulnessResult` |
+| `correctness` | 세부 질문별 기대 항목과 필수 사실 ID | `CorrectnessResult` |
+| `readability` | 두괄식 채점 대상인 세부 질문 ID | `ReadabilityResult` |
+
+2·3단계의 `parts`에는 세부 질문 순서대로 `PartSpec`을 전달한다. 예를 들어 Q24의 명세는 다음과 같다. 공통 항목인 완전성과 사실 정확성은 자동으로 검사하므로 추가 항목만 지정한다.
+
+```python
+from evaluation.schemas import PartSpec
+
+parts = [
+    PartSpec(fact_ids=["F1", "F2", "F3", "F4"], extra_checks=["comparison"]),
+    PartSpec(fact_ids=[], extra_checks=["clarification"]),
+]
+```
+
 ### 2단계 출력
 
 Q03의 기산점 F1만 빠졌고 F2는 정확하게 답한 경우다. 적용되는 모든 평가 항목에 결과를 남기고, 통과한 항목에는 빈 `errors`를 쓴다.
 
 ```json
 {
+  "review_reason": null,
   "subquestions": [
     {
       "id": 1,
@@ -235,9 +257,11 @@ Q03의 기산점 F1만 빠졌고 F2는 정확하게 답한 경우다. 적용되�
 
 부분 답변은 `subquestions` 전체의 충족 여부로 처리한다. 예를 들어 Q15의 세 번째 질문에는 필수 사실이 없으므로 `fact_results`가 비어 있어도 `refusal` 검사가 필요하다. Q24의 지급 방식별 비교는 첫 번째 질문에, 실제 적용 방식 확인은 두 번째 질문에 연결한다.
 
-**오류 유형 표기안**은 다음과 같다. 코드 이름은 구현 시 고정하고 실험별로 같은 목록을 사용한다. 하나의 항목에 여러 오류가 있으면 `errors`에 모두 기록한다.
+원문 충돌로 판정을 보류할 때는 `subquestions`를 빈 배열로 두고 `review_reason`에 충돌한 내용을 적는다. 이 경우 판정은 `null`이며 모델을 재호출하지 않는다.
 
-| 오류 범위 | `type` 표기 예시 |
+**오류 유형**은 다음 목록으로 제한한다. 하나의 항목에 여러 오류가 있으면 `errors`에 모두 기록한다. `missing_`으로 시작하는 단순 누락과 `over_refusal`은 `non_critical`이다. 나머지는 `critical`이다. 누락으로 결론이 왜곡됐을 때는 `misleading_omission`을 사용한다.
+
+| 오류 범위 | `type` |
 |---|---|
 | 사실·계산 | `missing_fact`, `false_claim`, `calculation_error`, `misleading_omission` |
 | 절차·비교 | `missing_order`, `wrong_order`, `missing_comparison`, `wrong_comparison` |
@@ -314,7 +338,9 @@ Q03의 기산점 F1만 빠졌고 F2는 정확하게 답한 경우다. 적용되�
 
 실행한 단계에는 `status`, 실제 채점 입력과 원본 출력, `model`, `prompt_version`, `elapsed_ms`, `attempts`, 시도별 소요 시간과 재시도 대기 시간, `usage`, `error`를 남긴다. API 키와 인증 헤더는 저장하지 않는다. 생략한 단계는 `status`와 `reason`으로 구분한다. 1단계에서 근거 없는 주장이 확인돼 2단계를 건너뛰면 각 세부 질문도 `skipped`로 표시한다.
 
-단계의 실행 상태와 답변의 정오를 구분한다. 충실성 검사에서 근거 없는 주장을 찾았다면 검사는 정상적으로 끝났으므로 `status = completed`, `passed = false`다. 검수 대기 상태의 코드명은 `needs_review`로 제안한다.
+단계의 실행 상태와 답변의 정오를 구분한다. 충실성 검사에서 근거 없는 주장을 찾았다면 검사는 정상적으로 끝났으므로 `status = completed`, `passed = false`다. 검수 대기 상태는 `needs_review`다.
+
+공통 클라이언트는 `JudgeCall`에 입력 메시지와 시도별 `api_calls`를 보존한다. 인증 등 재시도할 수 없는 HTTP 오류는 `JudgeRequestError.record`에 같은 형식으로 기록한다. 토큰 합계에는 검증에서 탈락한 응답도 포함한다. SDK가 알려 준 사용량만 더하므로 실패한 시도에서 사용량을 받지 못하면 실제 과금과 다를 수 있다.
 
 아래는 Q03의 [2단계 출력 예시](#2단계-출력)를 처리한 뒤 저장할 필드 중 판정 흐름만 발췌한 것이다. 실제 JSONL에는 원본 입력·출력과 실행 기록을 포함해 한 줄로 쓴다.
 
