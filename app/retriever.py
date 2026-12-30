@@ -1,14 +1,36 @@
 import argparse
+from pathlib import Path
 from typing import Any
 
 from openai import APIError, APIStatusError
 
 from app.embedder import embed_query
+from app.tracing import Trace, measure
 from app.vector_store import Index, load_index, search
 
 
+def ranked_chunk(rank: int, chunk: dict[str, Any]) -> dict[str, Any]:
+    start = chunk.get("start")
+    if start is None:
+        # 위치를 저장하기 전의 인덱스는 500자 청크, 100자 중복으로 생성했다.
+        prefix = f"{Path(chunk['source']).stem}_p{chunk['page']}_c"
+        number = chunk["chunk_id"].removeprefix(prefix)
+        if chunk["chunk_id"].startswith(prefix) and number.isdecimal():
+            start = int(number) * 400
+    return {
+        "rank": rank,
+        "chunk_id": chunk["chunk_id"],
+        "source": chunk["source"],
+        "page": chunk["page"],
+        "start": start,
+        "end": start + len(chunk["text"]) if start is not None else None,
+        "text": chunk["text"],
+        "score": chunk["score"],
+    }
+
+
 def retrieve(
-    query: str, top_k: int = 5, index: Index | None = None
+    query: str, top_k: int = 5, index: Index | None = None, *, trace: Trace | None = None
 ) -> list[dict[str, Any]]:
     query = query.strip()
     if not query:
@@ -17,10 +39,17 @@ def retrieve(
         raise ValueError("top_k는 1 이상이어야 합니다.")
 
     if index is None:
-        index = load_index()
+        with measure(trace, "index_load"):
+            index = load_index()
 
-    query_vector = embed_query(query)
-    return search(query_vector, top_k=top_k, index=index)
+    with measure(trace, "total", "retrieval"):
+        with measure(trace, "query_embedding", "retrieval"):
+            query_vector = embed_query(query, trace=trace)
+        with measure(trace, "vector_search", "retrieval"):
+            chunks = search(query_vector, top_k=top_k, index=index)
+        if trace is not None:
+            trace["chunks"] = [ranked_chunk(i, chunk) for i, chunk in enumerate(chunks, 1)]
+        return chunks
 
 
 if __name__ == "__main__":

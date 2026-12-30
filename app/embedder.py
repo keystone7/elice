@@ -4,8 +4,12 @@ from typing import Any
 from dotenv import load_dotenv
 from openai import OpenAI
 
+from app.tracing import ApiRecorder, Trace
 
-def embed_documents(texts: list[str]) -> list[list[float]]:
+
+def embed_documents(
+    texts: list[str], *, trace: Trace | None = None, stage: str = "document_embedding"
+) -> list[list[float]]:
     if not texts:
         return []
     if any(not text.strip() for text in texts):
@@ -23,10 +27,12 @@ def embed_documents(texts: list[str]) -> list[list[float]]:
 
     vectors = []
     batch_size = 100
-    with OpenAI(api_key=api_key, base_url=base_url) as client:
+    recorder = ApiRecorder(trace, stage)
+    with OpenAI(api_key=api_key, base_url=base_url, **recorder.client_options()) as client:
         for start in range(0, len(texts), batch_size):
             batch = texts[start:start + batch_size]
-            response = client.embeddings.create(
+            response = recorder.call(
+                client.embeddings.create,
                 model=model,
                 input=batch,
                 encoding_format="float",
@@ -39,12 +45,14 @@ def embed_documents(texts: list[str]) -> list[list[float]]:
     return vectors
 
 
-def embed_query(query: str) -> list[float]:
-    return embed_documents([query])[0]
+def embed_query(query: str, *, trace: Trace | None = None) -> list[float]:
+    return embed_documents([query], trace=trace, stage="query_embedding")[0]
 
 
-def embed_chunks(chunks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    vectors = embed_documents([chunk["text"] for chunk in chunks])
+def embed_chunks(
+    chunks: list[dict[str, Any]], *, trace: Trace | None = None
+) -> list[dict[str, Any]]:
+    vectors = embed_documents([chunk["text"] for chunk in chunks], trace=trace)
     return [
         {**chunk, "embedding": vector}
         for chunk, vector in zip(chunks, vectors, strict=True)
