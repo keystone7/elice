@@ -1,5 +1,5 @@
 /.venv
-/data
+/data/index/
 /etc
 .env
 __pycache__/

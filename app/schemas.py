@@ -10,7 +10,7 @@ class AskRequest(BaseModel):
         min_length=1,
         max_length=1000,
         description="공백과 줄바꿈을 포함해 최대 1,000자",
-        examples=["Arcaea의 노트 종류는 무엇인가?"],
+        examples=["직접비와 간접비의 차이는 무엇인가?"],
     )
 
     @field_validator("question", mode="after")

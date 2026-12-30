@@ -2,6 +2,7 @@ from pathlib import Path
 
 import numpy as np
 from openai import APIError, APIStatusError
+from pypdf.errors import PyPdfError
 
 from app.chunker import chunk_pages
 from app.embedder import embed_chunks
@@ -10,12 +11,26 @@ from app.preprocessor import preprocess_pages
 from app.vector_store import INDEX_DIR, load_index, save_index
 
 
-PDF_PATH = Path(__file__).resolve().parent.parent / "data" / "arcaea_system.pdf"
+RAW_DIR = Path(__file__).resolve().parent.parent / "data" / "raw"
 
 
-def ingest(pdf_path: Path = PDF_PATH, index_dir: Path = INDEX_DIR) -> None:
-    pages = load_pdf(pdf_path)
-    print(f"[1/4] {pdf_path.name}에서 {len(pages)}페이지를 읽었습니다.")
+def ingest(raw_dir: Path = RAW_DIR, index_dir: Path = INDEX_DIR) -> None:
+    pdf_paths = sorted(
+        path for path in raw_dir.iterdir()
+        if path.is_file() and path.suffix.lower() == ".pdf"
+    )
+    if not pdf_paths:
+        raise ValueError(f"{raw_dir}에 PDF 파일이 없습니다.")
+
+    pages = []
+    for path in pdf_paths:
+        try:
+            document = load_pdf(path)
+        except PyPdfError as exc:
+            raise ValueError(f"{path.name}을 읽지 못했습니다. {exc}") from exc
+        pages.extend(document)
+        print(f"  {path.name} ({len(document)}페이지)")
+    print(f"[1/4] PDF {len(pdf_paths)}개에서 총 {len(pages)}페이지를 읽었습니다.")
 
     chunks = chunk_pages(preprocess_pages(pages))
     if not chunks:
