@@ -1,6 +1,10 @@
 /.venv
 /data/index/
 /.reviews/
+/results/*
+!/results/baseline_v2/
+!/results/part_c_final/
+/results/**/*.tmp
 /etc
 .env
 __pycache__/

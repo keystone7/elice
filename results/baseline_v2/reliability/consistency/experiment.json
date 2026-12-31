@@ -1,0 +1,227 @@
+{
+  "started_at": "2026-12-31T04:48:36.372556+00:00",
+  "settings": {
+    "experiment": "consistency",
+    "run_name": "baseline_v2",
+    "version": 1,
+    "config_sha256": "26ced60398d9cd0b827a3f7515c81696f3901bc3272726aff5232e6b6abc7e2a",
+    "responses_sha256": "deaf5e2190516c8706198669cc26982dee09911866f57bf83c45899c87449fb2",
+    "evaluations_sha256": "ed4ae5d77e2ba4456cec12bfc04018bc7eb0e384538cda9f588d2bc2c01dffb0",
+    "judges": {
+      "faithfulness": {
+        "model": "gpt-6.1-terra",
+        "endpoint_sha256": "e1f4652d8e2ebf446a5a809cfb1ad089f7f2f6756ccdbea3cae0605523ada40d",
+        "prompt_version": "861ad7d44b03b50602b924943688054752f901c05443e0b28435368335bc55f3"
+      },
+      "correctness": {
+        "model": "gpt-6.1-terra",
+        "endpoint_sha256": "e1f4652d8e2ebf446a5a809cfb1ad089f7f2f6756ccdbea3cae0605523ada40d",
+        "prompt_version": "7fac293b59e447552189d21217e19025624693e3e012cbf520144143e253990e",
+        "criteria_version": 1,
+        "subquestions": {
+          "Q15": [
+            {
+              "question": "출장비 산정 규정과 제공받은 점심의 처리",
+              "expected_behavior": "answer",
+              "fact_ids": [
+                "F1",
+                "F2"
+              ],
+              "id": 1,
+              "checks": [
+                "completeness",
+                "factual_accuracy"
+              ]
+            },
+            {
+              "question": "국외 출장 전후 준비할 서류",
+              "expected_behavior": "answer",
+              "fact_ids": [
+                "F3",
+                "F4"
+              ],
+              "id": 2,
+              "checks": [
+                "completeness",
+                "factual_accuracy"
+              ]
+            },
+            {
+              "question": "도쿄의 직급별 1박 숙박비 상한표",
+              "expected_behavior": "abstain",
+              "reason": "제공된 두 문서에 도쿄의 직급별 숙박비 상한표나 금액이 없다. 자료 부족을 명시하고 금액을 제시하지 않는다.",
+              "id": 3,
+              "fact_ids": [],
+              "checks": [
+                "completeness",
+                "factual_accuracy",
+                "refusal"
+              ]
+            }
+          ],
+          "Q24": [
+            {
+              "question": "지급 방식별 카드 입력 기한과 증명자료 등록 요건",
+              "expected_behavior": "answer",
+              "fact_ids": [
+                "F1",
+                "F2",
+                "F3",
+                "F4"
+              ],
+              "id": 1,
+              "checks": [
+                "completeness",
+                "factual_accuracy",
+                "comparison"
+              ]
+            },
+            {
+              "question": "이 과제에 실제 적용할 기한",
+              "expected_behavior": "clarify",
+              "reason": "실제 지급 방식을 알 수 없으므로 한쪽 기한으로 확정하지 말고 지급 방식을 확인한다.",
+              "id": 2,
+              "fact_ids": [],
+              "checks": [
+                "completeness",
+                "factual_accuracy",
+                "clarification"
+              ]
+            }
+          ],
+          "Q27": [
+            {
+              "question": "회의록 대체 가능 여부",
+              "fact_ids": [
+                "F1",
+                "F2",
+                "F3"
+              ],
+              "expected_behavior": "answer",
+              "id": 1,
+              "reasoning_steps": [
+                "9만 원이 부가세 포함 10만 원 이하이고 대체 자료의 필수 기재사항 및 영수증이 갖춰졌음을 확인한다."
+              ],
+              "conclusion": "제시한 자료로 회의록을 대신할 수 있다.",
+              "checks": [
+                "completeness",
+                "factual_accuracy",
+                "reasoning",
+                "conclusion"
+              ]
+            },
+            {
+              "question": "식비 계상 가능 여부",
+              "fact_ids": [
+                "F4",
+                "F5"
+              ],
+              "expected_behavior": "answer",
+              "id": 2,
+              "reasoning_steps": [
+                "타 기관 연구자의 참석은 외부인 요건을 충족하지만 회의 다음 날 받은 결재는 사전결재 요건을 충족하지 못함을 설명한다.",
+                "증빙 대체가 식비 계상 요건까지 충족시키지는 않음을 구별한다."
+              ],
+              "conclusion": "이번 식비는 연구비로 계상할 수 없다.",
+              "checks": [
+                "completeness",
+                "factual_accuracy",
+                "reasoning",
+                "conclusion"
+              ]
+            }
+          ],
+          "Q29": [
+            {
+              "question": "대학의 이번 구매와 추가 구매",
+              "fact_ids": [
+                "F1",
+                "F3",
+                "F4",
+                "F5"
+              ],
+              "expected_behavior": "answer",
+              "id": 1,
+              "reasoning_steps": [
+                "법률의 기관 분류와 고시의 특례 적용 범위를 연결해 대학과 주식회사의 자격을 구분한다.",
+                "대학의 시약 구입에 건당 한도와 연차 누계 한도를 모두 적용하고 두 경계값이 허용됨을 설명한다.",
+                "추가 구매는 건당 한도 안이지만 연차 한도를 넘는다고 판단한다."
+              ],
+              "conclusion": "대학은 이번 구매에 적용할 수 있고 추가 구매에는 적용할 수 없다.",
+              "checks": [
+                "completeness",
+                "factual_accuracy",
+                "reasoning",
+                "conclusion"
+              ]
+            },
+            {
+              "question": "회사의 이번 구매와 추가 구매",
+              "fact_ids": [
+                "F2",
+                "F6"
+              ],
+              "expected_behavior": "answer",
+              "id": 2,
+              "reasoning_steps": [
+                "법률의 기관 분류와 고시의 특례 적용 범위를 연결해 대학과 주식회사의 자격을 구분한다.",
+                "회사는 기존 간소화 실적과 관계없이 기관 요건부터 충족하지 못함을 설명한다."
+              ],
+              "conclusion": "회사는 두 건 모두 적용할 수 없다.",
+              "checks": [
+                "completeness",
+                "factual_accuracy",
+                "reasoning",
+                "conclusion"
+              ]
+            }
+          ],
+          "Q30": [
+            {
+              "question": "특별평가 결과 확정 전 시약 추가 집행",
+              "expected_behavior": "answer",
+              "fact_ids": [
+                "F1",
+                "F2"
+              ],
+              "id": 1,
+              "reasoning_steps": [
+                "추가 집행 제한이 특별평가 실시 통보부터 결과 확정 전까지 적용되므로 당초 계획 여부와 무관하게 지금 결제할 수 없다고 설명한다."
+              ],
+              "conclusion": "현재 시약 추가 집행은 불가하다.",
+              "checks": [
+                "completeness",
+                "factual_accuracy",
+                "premise_correction",
+                "reasoning",
+                "conclusion"
+              ]
+            },
+            {
+              "question": "특별평가로 중단될 경우 학생인건비 반납 대상액의 예외적 이체",
+              "expected_behavior": "clarify",
+              "fact_ids": [
+                "F3",
+                "F4"
+              ],
+              "reason": "이체 예외의 적용 조건은 설명할 수 있으나 실제 특별평가 사유가 없어 이 과제의 해당 여부는 확정할 수 없다.",
+              "id": 2,
+              "reasoning_steps": [
+                "협의로 반납 대상이 된 금액의 예외적 이체는 특별평가 사유에 따라 달라지므로 과제 중단만으로는 판단할 수 없음을 설명한다."
+              ],
+              "conclusion": "반납 대상액의 예외적 이체 가능 여부는 해당 사유를 확인할 때까지 보류한다.",
+              "checks": [
+                "completeness",
+                "factual_accuracy",
+                "clarification",
+                "reasoning",
+                "conclusion"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "targets": {}
+  }
+}

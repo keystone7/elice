@@ -6,6 +6,12 @@
 - [골든 셋 데이터 구조와 문항 분포](docs/golden_set.md)
 - [LLM-as-a-Judge 채점 설계와 단계별 입출력](docs/llm_judge.md)
 
+## 저장된 평가 결과
+
+API 호출 없이 `baseline_v2`의 [평가 리포트](results/baseline_v2/report.json), [판정 일관성](results/baseline_v2/reliability/consistency/report.json), [근거 제거 실험](results/baseline_v2/reliability/ablation/report.json)을 확인할 수 있다. 의존성을 설치한 뒤 `python -m evaluation.report --run baseline_v2 --dry-run`을 실행하면 저장된 기록으로 점수를 다시 계산해 출력한다.
+
+Git에는 `results/baseline_v2/`와 Part C 최종 비교용 `results/part_c_final/`만 포함한다. 최초 실행 결과와 중간 실험은 로컬에 보존한다.
+
 ## 한 명령으로 평가 실행
 
 저장소 루트에서 가상환경을 활성화하고 `pip install -r requirements.txt`로 의존성을 설치한다. 아래 [답변 수집](#골든-셋-답변-수집)과 [충실성 평가](#1단계-검색-근거-충실성-평가)의 환경 변수를 모두 설정한다. `data/raw/`의 PDF와 일치하는 인덱스가 없으면 먼저 `python -m app.ingest`를 실행한다.
@@ -145,7 +151,7 @@ python -m evaluation.report --run baseline
 
 ## 평가 모델 신뢰성 검증
 
-[검증 도구](evaluation/reliability.py)는 최초 1차 채점이 끝난 실험의 질문·생성 입력·답변을 고정한다. 임베딩과 답변 생성을 다시 실행하지 않는다. 아래 예시는 수정된 골든 셋으로 평가한 `baseline_v2`를 사용한다. 다른 실험에서는 `--run`과 근거 제거 계획을 해당 기록에 맞춘다.
+[검증 도구](evaluation/reliability.py)는 최초 1차 채점이 끝난 실험의 질문·생성 입력·답변을 고정한다. 임베딩과 답변 생성을 다시 실행하지 않는다. 아래 미리 보기는 저장된 `baseline_v2`를 사용한다. 실제 검증 실행 예시의 `baseline`은 위에서 새로 평가한 실험이다. 실행 전에 실험명과 근거 제거 계획을 해당 기록에 맞춘다.
 
 ### 1. 판정 일관성
 
@@ -154,7 +160,7 @@ python -m evaluation.report --run baseline
 python -m evaluation.reliability consistency --run baseline_v2 --dry-run
 
 # 2회차와 3회차를 순차 실행 (채점 API 비용 발생)
-python -m evaluation.reliability consistency --run baseline_v2
+python -m evaluation.reliability consistency --run baseline
 ```
 
 기존 1회차에 이어 충실성과 정답 조건을 두 번 더 채점한다. 충실성 실패는 치명적 오답으로 확정하고 해당 회차의 정답 조건은 생략한다. 시간 초과 문항은 세 회차 모두 비치명적 오답으로 처리한다. `baseline_v2`에서는 시간 초과 2건을 제외한 28문항을 두 번씩 처리한다. 재시도를 제외하면 최대 112회 호출한다.
@@ -167,8 +173,11 @@ python -m evaluation.reliability consistency --run baseline_v2
 # 질문, 답변과 실제 전달 청크를 출력한다. [[ ]]로 표시된 원문이 제거 대상이다.
 python -m evaluation.reliability ablation --run baseline_v2 --preview
 
-# 5문항을 검토한 뒤 충실성만 다시 채점 (채점 API 비용 발생)
-python -m evaluation.reliability ablation --run baseline_v2
+# 새 실험의 실제 답변에 맞춰 계획을 조정한 뒤 제거 범위 확인
+python -m evaluation.reliability ablation --run baseline --preview
+
+# 새 실험의 5문항을 검토한 뒤 충실성만 다시 채점 (채점 API 비용 발생)
+python -m evaluation.reliability ablation --run baseline
 ```
 
 [기본 계획](data/evaluation/ablation_plan.json)은 Q01, Q02, Q09, Q10, Q20을 후보로 제시한다. 작성자가 최초 판정과 무관하게 원래 청크가 답변의 모든 사실을 뒷받침하는지, 표시된 부분을 빼면 핵심 주장의 근거가 다른 곳에도 남지 않는지 확인한다. 다른 계획은 `--plan 경로.json`으로 지정할 수 있다.
@@ -182,8 +191,8 @@ python -m evaluation.reliability ablation --run baseline_v2
 두 실험 모두 `--dry-run`으로 비용과 저장 없이 계획을 확인하고, `--limit 1`로 한 회차의 한 문항만 먼저 실행할 수 있다. 실제 호출 전 최초 평가와 모델, 주소, 프롬프트 및 채점 설정을 대조한다. 각 채점 단계가 끝날 때마다 저장하며, 중단되면 같은 명령에 `--resume`을 추가한다. 완료된 단계는 재사용하고 실패한 단계만 다시 시도한다. 검수 대기 상태는 자동 재시도하지 않는다.
 
 ```powershell
-python -m evaluation.reliability consistency --run baseline_v2 --resume
-python -m evaluation.reliability ablation --run baseline_v2 --resume
+python -m evaluation.reliability consistency --run baseline --resume
+python -m evaluation.reliability ablation --run baseline --resume
 ```
 
 결과는 `results/<실험명>/reliability/consistency/`와 `results/<실험명>/reliability/ablation/`에 각각 저장한다. `experiment.json`에는 기준 기록의 해시와 설정, `*.jsonl`에는 추가 채점의 입력과 응답, `report.json`에는 성공률과 문항별 판정·사유, 미완료 목록, 추가 사용량이 담긴다. 미완료 문항이 있으면 전체 비율은 `null`이다. 원래 성적과 사람의 검수 기록은 변경하지 않는다.

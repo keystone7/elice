@@ -1,0 +1,200 @@
+{
+  "started_at": "2026-12-31T05:00:54.063784+00:00",
+  "settings": {
+    "experiment": "ablation",
+    "run_name": "baseline_v2",
+    "version": 1,
+    "config_sha256": "26ced60398d9cd0b827a3f7515c81696f3901bc3272726aff5232e6b6abc7e2a",
+    "responses_sha256": "deaf5e2190516c8706198669cc26982dee09911866f57bf83c45899c87449fb2",
+    "evaluations_sha256": "ed4ae5d77e2ba4456cec12bfc04018bc7eb0e384538cda9f588d2bc2c01dffb0",
+    "judges": {
+      "faithfulness": {
+        "model": "gpt-6.1-terra",
+        "endpoint_sha256": "e1f4652d8e2ebf446a5a809cfb1ad089f7f2f6756ccdbea3cae0605523ada40d",
+        "prompt_version": "861ad7d44b03b50602b924943688054752f901c05443e0b28435368335bc55f3"
+      }
+    },
+    "targets": {
+      "Q01": {
+        "id": "Q01",
+        "fact_id": "F1",
+        "claim": "전체 연구개발기간은 10년을 초과할 수 없습니다.",
+        "extra_text": [],
+        "evidence_ids": [
+          "E1"
+        ],
+        "removed": [
+          {
+            "id": 1,
+            "source": "national_rd_innovation_act.pdf",
+            "page": 6,
+            "start": 47,
+            "end": 146,
+            "text": "① 연구개발과제의 전체 연구개발기간은 10년을 초과할 수 없으며, 연구개발기\n관과 연구개발과제에 참여하는 연구자는 연구개발기간을 여러 단계로 구분하여 연구개발을 수행할 수 있다."
+          },
+          {
+            "id": 5,
+            "source": "national_rd_innovation_act.pdf",
+            "page": 6,
+            "start": 1120,
+            "end": 1219,
+            "text": "① 연구개발과제의 전체 연구개발기간은 10년을 초과할 수 없으며, 연구개발기\n관과 연구개발과제에 참여하는 연구자는 연구개발기간을 여러 단계로 구분하여 연구개발을 수행할 수 있다."
+          }
+        ]
+      },
+      "Q02": {
+        "id": "Q02",
+        "fact_id": "F1",
+        "claim": "연구개발기관의 장이 소속 연구자의 부정행위를 검증하고 필요한 조치를 한 뒤, 소관 중앙행정기관의 장에게 보고해야 합니다.",
+        "extra_text": [
+          "1. 제2항에 따른 연구개발기관의 자체적인 검증ㆍ조치가 불가능한 경우",
+          "2. 제2항에 따른 보고 내용의 합리성과 타당성에 문제가 있다고 판단되는 경우",
+          "⑤ 부정행위의 세부기준, 제2항에 따른 부정행위에 대한 검증ㆍ조치ㆍ보고의 내용ㆍ절차, 제3항에 따른 조사의 내\n용ㆍ절차는 대통령령으로 정한다."
+        ],
+        "evidence_ids": [
+          "E1",
+          "E2"
+        ],
+        "removed": [
+          {
+            "id": 1,
+            "source": "national_rd_innovation_act.pdf",
+            "page": 16,
+            "start": 665,
+            "end": 764,
+            "text": "② 연구개발기관의 장은 소속 연구자 또는 연구지원인력의 부정행위를 알게 된 경우에는 이를 검증하고 필요한 조\n치를 하여야 하며, 이를 소관 중앙행정기관의 장에게 보고하여야 한다."
+          },
+          {
+            "id": 1,
+            "source": "national_rd_innovation_act.pdf",
+            "page": 16,
+            "start": 863,
+            "end": 900,
+            "text": "1. 제2항에 따른 연구개발기관의 자체적인 검증ㆍ조치가 불가능한 경"
+          },
+          {
+            "id": 3,
+            "source": "national_rd_innovation_act.pdf",
+            "page": 16,
+            "start": 863,
+            "end": 901,
+            "text": "1. 제2항에 따른 연구개발기관의 자체적인 검증ㆍ조치가 불가능한 경우"
+          },
+          {
+            "id": 3,
+            "source": "national_rd_innovation_act.pdf",
+            "page": 16,
+            "start": 902,
+            "end": 945,
+            "text": "2. 제2항에 따른 보고 내용의 합리성과 타당성에 문제가 있다고 판단되는 경우"
+          },
+          {
+            "id": 3,
+            "source": "national_rd_innovation_act.pdf",
+            "page": 16,
+            "start": 1054,
+            "end": 1133,
+            "text": "⑤ 부정행위의 세부기준, 제2항에 따른 부정행위에 대한 검증ㆍ조치ㆍ보고의 내용ㆍ절차, 제3항에 따른 조사의 내\n용ㆍ절차는 대통령령으로 정한다."
+          },
+          {
+            "id": 3,
+            "source": "national_rd_innovation_act.pdf",
+            "page": 16,
+            "start": 1135,
+            "end": 1161,
+            "text": "제31조(국가연구개발사업 관련 부정행위의 금지)"
+          },
+          {
+            "id": 3,
+            "source": "national_rd_innovation_act.pdf",
+            "page": 16,
+            "start": 1286,
+            "end": 1300,
+            "text": "1. 연구개발자료 또는 연"
+          },
+          {
+            "id": 4,
+            "source": "national_rd_innovation_act.pdf",
+            "page": 16,
+            "start": 191,
+            "end": 217,
+            "text": "제31조(국가연구개발사업 관련 부정행위의 금지)"
+          },
+          {
+            "id": 4,
+            "source": "national_rd_innovation_act.pdf",
+            "page": 16,
+            "start": 324,
+            "end": 373,
+            "text": "1. 연구개발자료 또는 연구개발성과를 위조ㆍ변조ㆍ표절하거나 저자를 부당하게 표시하는 행위"
+          }
+        ]
+      },
+      "Q09": {
+        "id": "Q09",
+        "fact_id": "F5",
+        "claim": "졸업생은 상위 학위과정 진학이 확정되고",
+        "extra_text": [],
+        "evidence_ids": [
+          "E2"
+        ],
+        "removed": [
+          {
+            "id": 1,
+            "source": "rd_cost_standards.pdf",
+            "page": 2,
+            "start": 785,
+            "end": 887,
+            "text": "나. 가목의 학생연구자가 현행 학위과정을 졸업하여 상위 학위과정 진학이 확정된 경우 상위 학위과정의 첫 학\n기 시작 전까지 현행 학위과정 중 수행한 연구개발과제를 계속해서 수행하는 자"
+          },
+          {
+            "id": 5,
+            "source": "rd_cost_standards.pdf",
+            "page": 2,
+            "start": 800,
+            "end": 887,
+            "text": "행 학위과정을 졸업하여 상위 학위과정 진학이 확정된 경우 상위 학위과정의 첫 학\n기 시작 전까지 현행 학위과정 중 수행한 연구개발과제를 계속해서 수행하는 자"
+          }
+        ]
+      },
+      "Q10": {
+        "id": "Q10",
+        "fact_id": "F1",
+        "claim": "최대 840만 원입니다.",
+        "extra_text": [],
+        "evidence_ids": [
+          "E1"
+        ],
+        "removed": [
+          {
+            "id": 3,
+            "source": "rd_cost_standards.pdf",
+            "page": 13,
+            "start": 1065,
+            "end": 1162,
+            "text": "⑥ 연구개발기관의 장은 참여연구자가 2명 이상인 경우에 한 명의 참여연구자에게 해당 연구개발과제의 연구수\n당 계상액의 70퍼센트를 초과하여 연구수당을 지급하여서는 아니 된다."
+          }
+        ]
+      },
+      "Q20": {
+        "id": "Q20",
+        "fact_id": "F2",
+        "claim": "통보받은 날부터 10일 이내에 이의신청을 합니다.",
+        "extra_text": [],
+        "evidence_ids": [
+          "E1"
+        ],
+        "removed": [
+          {
+            "id": 2,
+            "source": "national_rd_innovation_act.pdf",
+            "page": 8,
+            "start": 1120,
+            "end": 1198,
+            "text": "⑥ 제5항에 따라 평가 결과를 통보받은 자는 해당 중앙행정기관의 장에게 평가 결과를 통보받은 날부터 10일 이내\n에 이의신청을 할 수 있다."
+          }
+        ]
+      }
+    }
+  }
+}
