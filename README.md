@@ -5,6 +5,7 @@
 - [RAG 평가 기준과 설계 근거](docs/evaluation.md)
 - [골든 셋 데이터 구조와 문항 분포](docs/golden_set.md)
 - [LLM-as-a-Judge 채점 설계와 단계별 입출력](docs/llm_judge.md)
+- [Part B 재현성 점검과 Part C 비교 기준](docs/evaluation.md#8-재현성-점검과-비교-기준)
 
 ## 저장된 평가 결과
 
