@@ -234,6 +234,58 @@ class RunnerTest(unittest.TestCase):
         }], self.index)
         return {"index_dir": self.index, "results_dir": self.results}
 
+    def test_oracle_pipeline_uses_all_and_only_registered_text(self):
+        pages = metrics.load_pages()
+        self.enterContext(patch("evaluation.metrics.load_pages", return_value=pages))
+        self.enterContext(patch.dict(os.environ, {"EMBEDDING_MODEL": "", "EMBEDDING_BASE_URL": ""}))
+        options = {"index_dir": self.index / "absent", "results_dir": self.results, "oracle": True}
+        self.assertEqual(len(pipeline.run("trial", dry_run=True, **options)), 30)
+        self.assertFalse(self.output.exists())
+        self.assertFalse(self.server.requests)
+        with patch("evaluation.metrics.load_pages", return_value={}), self.assertRaisesRegex(
+            ValueError, "Q01"
+        ):
+            pipeline.run("trial", **options)
+        self.assertFalse(self.server.requests)
+        partial = pipeline.run("trial", limit=1, **options)
+        self.assertEqual(partial["oracle"]["comparison"]["status"], "pending")
+        self.assertEqual(len(self.server.requests), 3)
+        with self.assertRaisesRegex(ValueError, "oracle"):
+            pipeline.run("trial", resume=True, results_dir=self.results)
+        with self.assertRaisesRegex(ValueError, "Oracle"):
+            judge.run_metrics("trial", resume=True, results_dir=self.results)
+        done = pipeline.run("trial", resume=True, **options)
+        self.assertEqual(done["status"], "completed")
+        self.assertEqual(done["oracle"]["with_evidence"]["total"], 28)
+        self.assertNotIn("readability", done["oracle"])
+        self.assertIsNone(done["ranking_key"])
+        self.assertIsNone(done["summary"]["secondary_score"])
+        self.assertEqual(done["summary"]["metrics"], {})
+        self.assertEqual(pipeline.run("trial", resume=True, **options), done)
+        self.assertEqual(len(self.server.requests), 28 + 2 * 30)
+        self.assertFalse(any("input" in request for request in self.server.requests))
+        requests = iter(r for r in self.server.requests if r["model"] == "mock-llm")
+        questions = json.loads(runner.GOLDEN_SET.read_text(encoding="utf-8"))
+        for question, row in zip(questions, self.responses(), strict=True):
+            self.assertIsNotNone(row["timings_ms"]["total"])
+            self.assertIsNone(row["timings_ms"]["retrieval"]["total"])
+            if question["id"] in {"Q04", "Q17"}:
+                self.assertEqual(row["chunks"], [])
+                self.assertIsNone(row["messages"])
+                self.assertFalse(row["api_calls"])
+                self.assertFalse(row["response"]["answerable"])
+                continue
+            expected = {(e["source"], s["text"]) for e in question["evidence"]
+                        for a in e["alternatives"] for s in a["spans"]}
+            self.assertEqual(len(row["chunks"]), len(expected))
+            self.assertEqual({(c["source"], c["text"]) for c in row["chunks"]}, expected)
+            self.assertEqual(next(requests)["messages"], row["messages"])
+            self.assertEqual(json.loads(row["messages"][1]["content"]), {
+                "question": question["question"],
+                "documents": [{"id": c["rank"], "text": c["text"]} for c in row["chunks"]],
+            })
+        self.assertIsNone(next(requests, None))
+
     def test_pipeline_preview_limit_resume_and_full_report(self):
         options = self.prepare_pipeline()
         plan = pipeline.run("trial", dry_run=True, limit=1, **options)
@@ -250,20 +302,22 @@ class RunnerTest(unittest.TestCase):
         partial = pipeline.run("trial", limit=1, **options)
         self.assertEqual(partial["summary"]["correct"], 1)
         self.assertIsNone(partial["ranking_key"])
-        self.assertEqual(len(self.server.requests), 5)
+        self.assertEqual(len(self.server.requests), 4)
         with self.assertRaises(FileExistsError):
             pipeline.run("trial", **options)
         with patch.dict(os.environ, {"JUDGE_MODEL": "other"}), self.assertRaises(ValueError):
             pipeline.run("trial", resume=True, **options)
-        self.assertEqual(len(self.server.requests), 5)
+        self.assertEqual(len(self.server.requests), 4)
         done = pipeline.run("trial", resume=True, **options)
         self.assertEqual(done["status"], "completed")
         self.assertEqual(done["summary"]["correct"], 30)
+        self.assertNotIn("readability", done["settings"]["judge_models"])
+        self.assertEqual(done["settings"]["weights"], {"evidence_quality": 0.5, "recall_at_5": 0.5})
         self.assertEqual(done["summary"]["metrics"]["recall_at_5"]["count"], 28)
-        self.assertEqual(len(self.server.requests), 150)
+        self.assertEqual(len(self.server.requests), 120)
         self.assertEqual(json.loads((self.output / "report.json").read_text(encoding="utf-8")), done)
         self.assertEqual(pipeline.run("trial", resume=True, **options), done)
-        self.assertEqual(len(self.server.requests), 150)
+        self.assertEqual(len(self.server.requests), 120)
 
     def test_pipeline_reuses_collected_responses_and_retries_failed_stage(self):
         options = self.prepare_pipeline()
@@ -277,7 +331,7 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(plan, {"Q01": "correctness", "Q02": "faithfulness"})
         resumed = pipeline.run("trial", resume=True, limit=1, **options)
         self.assertEqual(resumed["summary"]["correct"], 1)
-        self.assertEqual(len(self.server.requests), 10)
+        self.assertEqual(len(self.server.requests), 9)
         self.assertNotIn("Q01", resumed["incomplete"])
 
     def test_pipeline_does_not_grade_a_generation_error(self):
@@ -286,10 +340,10 @@ class RunnerTest(unittest.TestCase):
         partial = pipeline.run("trial", limit=2, **options)
         self.assertEqual(partial["incomplete"]["Q01"], ["response.execution_error"])
         self.assertEqual(partial["summary"]["correct"], 1)
-        self.assertEqual(len(self.server.requests), 8)
+        self.assertEqual(len(self.server.requests), 7)
         resumed = pipeline.run("trial", resume=True, limit=1, **options)
         self.assertEqual(resumed["summary"]["correct"], 2)
-        self.assertEqual(len(self.server.requests), 13)
+        self.assertEqual(len(self.server.requests), 11)
 
     def test_pipeline_cli_distinguishes_limit_from_error(self):
         argv = ["evaluation.pipeline", "--run", "trial", "--limit", "1"]

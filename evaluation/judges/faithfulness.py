@@ -30,6 +30,14 @@ def build_input(row: dict) -> dict:
     if row.get("status") != "completed":
         raise ValueError("완료된 응답만 채점할 수 있습니다.")
     messages = row.get("messages")
+    response = row.get("response")
+    answer = response.get("answer") if isinstance(response, dict) else None
+    if not isinstance(answer, str) or not answer.strip():
+        raise ValueError("채점할 최종 답변이 없습니다.")
+    # 근거가 없는 Oracle 문항은 생성기가 모델 호출 전에 고정 거절문을 반환한다.
+    if (row.get("context_mode") == "oracle" and row.get("chunks") == [] and messages is None
+            and row.get("api_calls") == [] and response.get("answerable") is False):
+        return {"question": row["question"], "chunks": [], "answer": answer}
     if not isinstance(messages, list) or not all(isinstance(m, dict) for m in messages):
         raise ValueError("실제 생성 입력 기록이 없습니다.")
     contents = [m.get("content") for m in messages if m.get("role") == "user"]
@@ -43,10 +51,6 @@ def build_input(row: dict) -> dict:
         raise ValueError("생성 입력과 저장된 질문이 다릅니다.")
     if len({doc.id for doc in source.documents}) != len(source.documents):
         raise ValueError("생성 입력의 문서 조각 번호가 중복됐습니다.")
-    response = row.get("response")
-    answer = response.get("answer") if isinstance(response, dict) else None
-    if not isinstance(answer, str) or not answer.strip():
-        raise ValueError("채점할 최종 답변이 없습니다.")
     # 검색 후보와 인용 목록은 실제 모델이 읽은 문서의 범위와 다를 수 있다.
     return {
         "question": source.question,

@@ -11,7 +11,7 @@ from evaluation import judge, runner
 from evaluation.client import _total_usage
 
 
-WEIGHTS = {"readability": 0.2, "evidence_quality": 0.4, "recall_at_5": 0.4}
+WEIGHTS = {"evidence_quality": 0.5, "recall_at_5": 0.5}
 VERDICTS = ("correct", "critical_error", "non_critical_error")
 
 
@@ -47,16 +47,14 @@ def _primary(response: dict, record: dict, issues: list[str]) -> tuple[str | Non
     return record["verdict"], causes
 
 
-def _item(q: dict, response: dict, record: dict) -> dict:
+def _item(q: dict, response: dict, record: dict, *, diagnostic: bool = False) -> dict:
     issues = []
     verdict, causes = _primary(response, record, issues)
     metrics = record.get("metrics", {})
     targets = {}
-    if verdict == "correct":
-        targets["readability"] = record.get("readability", {})
-        if q["evidence"]:
+    if not diagnostic and q["evidence"] and response.get("status") in runner.FINISHED:
+        if verdict == "correct":
             targets["evidence_quality"] = metrics.get("evidence_quality", {})
-    if q["evidence"] and response.get("status") in runner.FINISHED:
         targets["recall_at_5"] = metrics.get("recall_at_5", {})
 
     scores = {}
@@ -64,7 +62,7 @@ def _item(q: dict, response: dict, record: dict) -> dict:
         if step.get("status") != "completed":
             issues.append(f"{name}.{step.get('status', 'missing')}")
             continue
-        value = step["normalized_score" if name == "readability" else "score"]
+        value = step["score"]
         if type(value) not in (int, float) or not 0 <= value <= 100:
             raise ValueError(f"{name} 점수가 0~100 범위를 벗어났습니다.")
         scores[name] = value
@@ -81,11 +79,11 @@ def _item(q: dict, response: dict, record: dict) -> dict:
     }
 
 
-def _summary(items: list[dict], *, overall: bool = False) -> dict:
+def _summary(items: list[dict], *, overall: bool = False, diagnostic: bool = False) -> dict:
     counts = Counter(item["verdict"] for item in items)
     complete = not any(item["issues"] for item in items)
     metrics = {}
-    for key in WEIGHTS:
+    for key in (() if diagnostic else WEIGHTS):
         values = [item["scores"][key] for item in items if key in item["scores"]]
         # 0건을 0점으로 환산하는 규칙은 전체 골든 셋의 평가가 끝난 경우에만 적용한다.
         mean = fmean(values) if values else (0 if overall and complete else None)
@@ -99,16 +97,16 @@ def _summary(items: list[dict], *, overall: bool = False) -> dict:
     if overall:
         result["secondary_score"] = (
             sum(weight * metrics[key]["mean"] for key, weight in WEIGHTS.items())
-            if complete else None
+            if complete and not diagnostic else None
         )
     return result
 
 
-def _groups(items: list[dict], field: str) -> dict:
+def _groups(items: list[dict], field: str, *, diagnostic: bool = False) -> dict:
     groups = defaultdict(list)
     for item in items:
         groups[item[field]].append(item)
-    return {name: _summary(group) for name, group in groups.items()}
+    return {name: _summary(group, diagnostic=diagnostic) for name, group in groups.items()}
 
 
 def _rate(numerator: int, denominator: int | None, complete: bool) -> dict:
@@ -199,15 +197,16 @@ def _resources(responses: dict, records: dict) -> dict:
 
 
 def build_report(config: dict, questions: dict, responses: dict, records: dict) -> dict:
+    diagnostic = config["settings"].get("context_mode") == "oracle"
     items = []
     for qid, q in questions.items():
         try:
-            items.append(_item(q, responses.get(qid, {}), records.get(qid, {})))
+            items.append(_item(q, responses.get(qid, {}), records.get(qid, {}), diagnostic=diagnostic))
         except (ValueError, KeyError, TypeError) as exc:
             raise ValueError(f"{qid}의 집계 입력 오류. {exc}") from exc
     pending = {i["id"]: i["issues"] for i in items if i["issues"]}
-    summary = _summary(items, overall=True)
-    return {
+    summary = _summary(items, overall=True, diagnostic=diagnostic)
+    result = {
         "run_name": config["run_name"], "status": "incomplete" if pending else "completed",
         "settings": {
             "golden_set_sha256": config["settings"]["golden_set_sha256"],
@@ -219,15 +218,51 @@ def build_report(config: dict, questions: dict, responses: dict, records: dict) 
             "metrics": config.get("metrics"), "weights": WEIGHTS,
         },
         "summary": summary,
-        "ranking_key": None if pending else [
+        "ranking_key": None if pending or diagnostic else [
             summary["critical_error"], -summary["correct"], -summary["secondary_score"],
         ],
-        "by_question_type": _groups(items, "question_type"),
-        "by_difficulty": _groups(items, "difficulty"),
+        "by_question_type": _groups(items, "question_type", diagnostic=diagnostic),
+        "by_difficulty": _groups(items, "difficulty", diagnostic=diagnostic),
         "diagnostics": _diagnostics(items), "incomplete": pending,
         "index_load_ms": config.get("index_load_ms"),
         **_resources(responses, records),
         "questions": items,
+    }
+    if diagnostic:
+        result["settings"].update(context_mode="oracle", weights=None)
+        result["oracle"] = {
+            "with_evidence": _summary(
+                [item for item in items if questions[item["id"]]["evidence"]], diagnostic=True,
+            ),
+        }
+    return result
+
+
+def _compare_baseline(config: dict, current: dict, golden_set: Path, results_dir: Path) -> dict:
+    if current["incomplete"]:
+        return {"status": "pending"}
+    try:
+        baseline = judge.load_run("baseline_v2", golden_set, results_dir)
+        previous = build_report(*baseline)
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"status": "baseline_unavailable"}
+    before = baseline[0]
+    if (previous["incomplete"] or before["settings"].get("context_mode") == "oracle"
+            or any(before["settings"].get(k) != config["settings"].get(k)
+                   for k in ("generation_model", "system_prompt", "timeout_s"))
+            or before["settings"].get("endpoint_sha256", {}).get("LLM_BASE_URL")
+            != config["settings"].get("endpoint_sha256", {}).get("LLM_BASE_URL")
+            or any(before.get("judges", {}).get(k) != v for k, v in config.get("judges", {}).items()
+                   if k in judge.PRIMARY_STAGES)):
+        return {"status": "baseline_incompatible"}
+    old = {i["id"] for i in previous["questions"] if i["verdict"] == "correct"}
+    new = {i["id"] for i in current["questions"] if i["verdict"] == "correct"}
+    return {
+        "status": "completed",
+        "baseline_counts": {key: previous["summary"][key] for key in VERDICTS},
+        "gained_correct": sorted(new - old), "lost_correct": sorted(old - new),
+        "both_correct": sorted(old & new),
+        "baseline_timeout_ids": previous["diagnostics"]["by_cause"].get("timeout", {}).get("ids", []),
     }
 
 
@@ -235,7 +270,10 @@ def run(
     name: str, *, golden_set: Path = runner.GOLDEN_SET, results_dir: Path = runner.RESULTS,
     dry_run: bool = False,
 ) -> dict:
-    report = build_report(*judge.load_run(name, golden_set, results_dir))
+    data = judge.load_run(name, golden_set, results_dir)
+    report = build_report(*data)
+    if "oracle" in report:
+        report["oracle"]["comparison"] = _compare_baseline(data[0], report, golden_set, results_dir)
     content = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False)
     if not dry_run:
         runner._write(results_dir / name / "report.json", content + "\n")
@@ -251,6 +289,17 @@ def print_summary(report: dict, path: Path) -> None:
         score = f"{mean:.2f}점" if mean is not None else "미산출"
         print(f"{name} {score} ({metric['count']}건)")
     print(f"저장 위치 {path}")
+    if "oracle" in report:
+        diagnostic = report["oracle"]
+        subset = diagnostic["with_evidence"]
+        print(f"원문을 제공한 문항 중 정답 {subset['correct']}/{subset['total']}건")
+        comparison = diagnostic["comparison"]
+        if comparison["status"] == "completed":
+            print(f"baseline_v2 대비 새 정답 {len(comparison['gained_correct'])}건, "
+                  f"정답에서 오답으로 바뀐 문항 {len(comparison['lost_correct'])}건")
+        elif not report["incomplete"]:
+            print(f"baseline_v2 비교 생략 ({comparison['status']})")
+        return
     if report["incomplete"]:
         print(f"미완료 {len(report['incomplete'])}문항이 있어 종합 점수를 보류했습니다.")
     else:

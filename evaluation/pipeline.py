@@ -6,9 +6,10 @@ import re
 from pathlib import Path
 
 from evaluation import judge, metrics, report, runner
+from evaluation import oracle as oracle_context
 
 
-def _next_step(response: dict, record: dict) -> str | None:
+def _next_step(response: dict, record: dict, *, oracle: bool = False) -> str | None:
     """이번 실행에서 자동으로 처리할 수 있는 첫 단계를 찾는다."""
     if response.get("status") not in runner.FINISHED:
         return "response"
@@ -17,8 +18,8 @@ def _next_step(response: dict, record: dict) -> str | None:
     if judge._passed_faithfulness(record):
         if record.get("correctness", {}).get("status") in {None, "failed"}:
             return "correctness"
-        if judge._is_correct(record) and record.get("readability", {}).get("status") != "completed":
-            return "readability"
+    if oracle:
+        return None
     status = record.get("metrics", {}).get("status")
     if status is None or (status == "pending" and record["verdict"] is not None):
         return "metrics"
@@ -28,7 +29,7 @@ def _next_step(response: dict, record: dict) -> str | None:
 def run(
     name: str, *, resume: bool = False, limit: int | None = None, dry_run: bool = False,
     golden_set: Path = runner.GOLDEN_SET, results_dir: Path = runner.RESULTS,
-    index_dir: Path = runner.INDEX_DIR,
+    index_dir: Path = runner.INDEX_DIR, oracle: bool = False,
 ) -> dict:
     if not re.fullmatch(r"[\w-]+", name):
         raise ValueError("실험명을 확인하세요.")
@@ -37,6 +38,8 @@ def run(
     directory = results_dir / name
     if resume:
         config, questions, responses, records = judge.load_run(name, golden_set, results_dir)
+        if (config["settings"].get("context_mode") == "oracle") != oracle:
+            raise ValueError("기존 실험과 --oracle 옵션이 일치하지 않습니다.")
     else:
         if directory.exists():
             raise FileExistsError("이미 있는 실험입니다. 다른 이름을 쓰거나 --resume으로 재개하세요.")
@@ -44,10 +47,14 @@ def run(
         questions = {q["id"]: q for q in json.loads(golden_set.read_text(encoding="utf-8"))}
         config, responses, records = {}, {}, {}
 
+    contexts = None
+    if oracle:
+        contexts = oracle_context.build_contexts(questions, metrics.load_pages())
+        print(f"Oracle 원문 확인 완료. 근거가 있는 문항 {sum(map(bool, contexts.values()))}개")
     # 단계마다 limit를 따로 적용하면 각 단계가 서로 다른 문항을 처리할 수 있다.
     plan = {}
     for qid in questions:
-        step = _next_step(responses.get(qid, {}), records.get(qid, {}))
+        step = _next_step(responses.get(qid, {}), records.get(qid, {}), oracle=oracle)
         if step:
             plan[qid] = step
             if limit is not None and len(plan) == limit:
@@ -56,7 +63,8 @@ def run(
     if dry_run:
         print("문항별 시작 단계 (모델 호출 및 파일 변경 없음)")
         for qid, step in plan.items():
-            print(f"[{qid}] {step}")
+            detail = f" (원문 조각 {len(contexts[qid])}개)" if oracle else ""
+            print(f"[{qid}] {step}{detail}")
         return plan
 
     # 유료 호출 전에 채점 설정과 기존 실험의 원문 버전을 확인한다.
@@ -64,40 +72,42 @@ def run(
         step != "metrics" and responses.get(qid, {}).get("status") != "timeout"
         for qid, step in plan.items()
     ):
-        for stage, module in judge.STAGES.items():
+        for stage, module in judge.PRIMARY_STAGES.items():
             template = module.PROMPT_PATH.read_text(encoding="utf-8")
             judge.stage_settings(stage, template, config, questions)
-        pages = metrics.load_pages()
-        judge.metric_settings(config, pages)
-        for qid in plan:
-            try:
-                metrics.resolve_locations(questions[qid], pages)
-            except (KeyError, ValueError) as exc:
-                raise ValueError(f"{qid}의 원문 위치 오류. {exc}") from exc
+        if not oracle:
+            pages = metrics.load_pages()
+            judge.metric_settings(config, pages)
+            for qid in plan:
+                try:
+                    metrics.resolve_locations(questions[qid], pages)
+                except (KeyError, ValueError) as exc:
+                    raise ValueError(f"{qid}의 원문 위치 오류. {exc}") from exc
 
     options = {"golden_set": golden_set, "results_dir": results_dir}
     # 수집기는 같은 골든 셋 순서로 실행 오류와 미수집 문항부터 선택한다.
     count = sum(step == "response" for step in plan.values())
+    stages = [
+        ("근거 충실성", judge.run_faithfulness),
+        ("정답 조건", judge.run_correctness),
+    ]
+    if not oracle:
+        stages.append(("근거 품질과 Recall@5", judge.run_metrics))
+    total = len(stages) + 2
     if count:
-        print(f"[1/6] 답변 수집 {count}문항", flush=True)
+        print(f"[1/{total}] 답변 수집 {count}문항", flush=True)
         responses = runner.run(
-            name, resume=resume, limit=count, index_dir=index_dir, **options,
+            name, resume=resume, limit=count, index_dir=index_dir, oracle_contexts=contexts, **options,
         )
 
     # 일시적인 API 오류로 답변 수집이 끝나지 않은 문항은 다음 실행으로 넘긴다.
     ids = [qid for qid in plan if responses[qid]["status"] in runner.FINISHED]
     if ids:
-        stages = (
-            ("검색 근거 충실성", judge.run_faithfulness),
-            ("정답 조건", judge.run_correctness),
-            ("가독성", judge.run_readability),
-            ("근거 품질과 Recall@5", judge.run_metrics),
-        )
         for index, (title, execute) in enumerate(stages, 2):
-            print(f"[{index}/6] {title}", flush=True)
+            print(f"[{index}/{total}] {title}", flush=True)
             execute(name, ids=ids, resume=(directory / "evaluations.jsonl").is_file(), **options)
 
-    print("[6/6] 리포트 생성", flush=True)
+    print(f"[{total}/{total}] 리포트 생성", flush=True)
     result = report.run(name, **options)
     report.print_summary(result, directory / "report.json")
     return result
@@ -105,13 +115,17 @@ def run(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="답변 수집, 채점, 지표 계산과 리포트 생성을 실행합니다.")
-    parser.add_argument("--run", required=True, help="results 아래의 실험명")
+    parser.add_argument("--run", help="results 아래의 실험명 (Oracle 기본값 oracle_context)")
+    parser.add_argument("--oracle", action="store_true", help="검색 대신 골든 셋의 원문만 생성기에 전달")
     parser.add_argument("--resume", action="store_true", help="기존 실험의 미완료 작업만 재개")
     parser.add_argument("--limit", type=int, help="이번 실행에서 처리할 최대 문항 수")
     parser.add_argument("--dry-run", action="store_true", help="실행할 문항과 시작 단계만 출력")
     args = parser.parse_args()
     try:
-        result = run(args.run, resume=args.resume, limit=args.limit, dry_run=args.dry_run)
+        if not args.run and not args.oracle:
+            parser.error("일반 실험에는 --run이 필요합니다.")
+        result = run(args.run or "oracle_context", oracle=args.oracle,
+                     resume=args.resume, limit=args.limit, dry_run=args.dry_run)
     except KeyboardInterrupt:
         raise SystemExit("실행을 중단했습니다. --resume으로 재개할 수 있습니다.") from None
     except (OSError, ValueError, RuntimeError, EOFError, KeyError, TypeError) as exc:

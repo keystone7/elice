@@ -47,20 +47,40 @@ def _digest(path: Path) -> str:
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def _settings(golden_set: Path, index_dir: Path, timeout_s: float) -> dict:
+def _settings(
+    golden_set: Path, index_dir: Path, timeout_s: float, *,
+    oracle_contexts: dict[str, list[dict]] | None = None,
+) -> dict:
     load_dotenv(ROOT / ".env")
-    for name in ("API_KEY", "LLM_MODEL", "LLM_BASE_URL", "EMBEDDING_BASE_URL"):
+    urls = ["LLM_BASE_URL"]
+    if oracle_contexts is None:
+        urls.append("EMBEDDING_BASE_URL")
+    for name in ("API_KEY", "LLM_MODEL", *urls):
         if os.getenv(name, "").strip().lower() in {"", "none", "null", "api_key", "{api_key}"}:
             raise ValueError(f"{name} 설정을 확인하세요.")
 
     endpoints = {}
-    for key in ("LLM_BASE_URL", "EMBEDDING_BASE_URL"):
+    for key in urls:
         url = os.environ[key].strip().rstrip("/")
         parsed = urlsplit(url)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise ValueError(f"{key} 설정을 확인하세요.")
         # 모델명이 같아도 호출 대상이 달라지면 새 실험으로 구분한다.
         endpoints[key] = hashlib.sha256(url.encode()).hexdigest()
+
+    common = {
+        "golden_set_sha256": _digest(golden_set),
+        "endpoint_sha256": endpoints,
+        "generation_model": os.environ["LLM_MODEL"].strip(),
+        "system_prompt": SYSTEM_PROMPT,
+        "timeout_s": timeout_s,
+        "sdk_version": openai.__version__,
+        "max_retries": openai.DEFAULT_MAX_RETRIES,
+    }
+    if oracle_contexts is not None:
+        payload = json.dumps(oracle_contexts, ensure_ascii=False, sort_keys=True)
+        return {**common, "context_mode": "oracle",
+                "context_sha256": hashlib.sha256(payload.encode()).hexdigest()}
 
     ingest_path = index_dir / "ingest.json"
     ingest = json.loads(ingest_path.read_text(encoding="utf-8")) if ingest_path.exists() else {}
@@ -70,7 +90,7 @@ def _settings(golden_set: Path, index_dir: Path, timeout_s: float) -> dict:
     if any(call["model"] != embedding_model for call in ingest.get("api_calls", [])):
         raise ValueError("인덱스와 질문의 임베딩 모델이 다릅니다.")
     return {
-        "golden_set_sha256": _digest(golden_set),
+        **common,
         "index": {
             "id": ingest.get("index_id"),
             "embeddings_sha256": _digest(index_dir / "embeddings.npy"),
@@ -78,14 +98,8 @@ def _settings(golden_set: Path, index_dir: Path, timeout_s: float) -> dict:
             "chunk_size": ingest.get("chunk_size", 500),
             "chunk_overlap": ingest.get("chunk_overlap", 100),
         },
-        "endpoint_sha256": endpoints,
         "embedding_model": embedding_model,
-        "generation_model": os.environ["LLM_MODEL"].strip(),
-        "system_prompt": SYSTEM_PROMPT,
         "top_k": TOP_K,
-        "timeout_s": timeout_s,
-        "sdk_version": openai.__version__,
-        "max_retries": openai.DEFAULT_MAX_RETRIES,
     }
 
 
@@ -117,6 +131,7 @@ def run(
     name: str, *, resume: bool = False, limit: int | None = None,
     golden_set: Path = GOLDEN_SET, index_dir: Path = INDEX_DIR,
     results_dir: Path = RESULTS, timeout_s: float = TIMEOUT_S,
+    oracle_contexts: dict[str, list[dict]] | None = None,
 ) -> dict[str, dict]:
     if not re.fullmatch(r"[\w-]+", name):
         raise ValueError("실험명에는 한글, 영문, 숫자, 밑줄과 하이픈을 사용하세요.")
@@ -133,7 +148,9 @@ def run(
         raise FileNotFoundError("재개할 실험의 설정이나 응답 파일이 없습니다.")
 
     questions = _questions(golden_set)
-    settings = _settings(golden_set, index_dir, timeout_s)
+    if oracle_contexts is not None and oracle_contexts.keys() != questions.keys():
+        raise ValueError("모든 문항에 Oracle 입력이 필요합니다.")
+    settings = _settings(golden_set, index_dir, timeout_s, oracle_contexts=oracle_contexts)
     if resume:
         config = json.loads(config_path.read_text(encoding="utf-8"))
         if config["settings"] != settings or config["run_name"] != name:
@@ -149,9 +166,11 @@ def run(
         print("모든 문항이 완료되어 기존 결과를 사용합니다.")
         return records
 
-    start = perf_counter_ns()
-    index = load_index(index_dir)
-    index_load_ms = (perf_counter_ns() - start) / 1_000_000
+    index = index_load_ms = None
+    if oracle_contexts is None:
+        start = perf_counter_ns()
+        index = load_index(index_dir)
+        index_load_ms = (perf_counter_ns() - start) / 1_000_000
     if not resume:
         config = {
             "run_name": name,
@@ -178,7 +197,10 @@ def run(
     with closing(Worker(index, TOP_K, timeout_s)) as worker:
         for qid in pending[:limit]:
             print(f"[{qid}] 실행 중", flush=True)
-            status, trace = worker.generate(questions[qid], lambda data: save(qid, "running", data))
+            context = None if oracle_contexts is None else oracle_contexts[qid]
+            status, trace = worker.generate(
+                questions[qid], lambda data: save(qid, "running", data), context=context,
+            )
             fatal = status == "fatal"
             if fatal:
                 status = "execution_error"

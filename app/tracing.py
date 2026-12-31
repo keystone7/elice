@@ -24,7 +24,7 @@ class ProgressTrace(dict[str, Any]):
 
 
 @contextmanager
-def trace_question(trace: Trace | None, question: str, top_k: int):
+def trace_question(trace: Trace | None, question: str, top_k: int | None):
     if trace is None:
         yield
         return
@@ -56,7 +56,7 @@ def trace_question(trace: Trace | None, question: str, top_k: int):
             yield
     finally:
         # 인덱스가 미리 로드되지 않은 CLI 실행에서도 준비 시간은 제외한다.
-        if timings["retrieval"]["query_embedding"] is None:
+        if top_k is not None and timings["retrieval"]["query_embedding"] is None:
             timings["total"] = None
         elif timings["index_load"] is not None:
             timings["total"] = round(timings["total"] - timings["index_load"], 6)

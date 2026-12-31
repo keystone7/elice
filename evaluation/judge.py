@@ -11,11 +11,12 @@ from evaluation.client import JudgeRequestError, judge_settings
 from evaluation.judges import correctness, faithfulness, readability
 
 
-STAGES = {
+PRIMARY_STAGES = {
     "faithfulness": faithfulness,
     "correctness": correctness,
-    "readability": readability,
 }
+# 독립 실행과 과거 호출 기록 집계에만 이전 가독성 단계를 남긴다.
+STAGES = {**PRIMARY_STAGES, "readability": readability}
 
 
 def _part_count(question: dict) -> int:
@@ -256,6 +257,8 @@ def _run(
     if limit is not None and limit < 1:
         raise ValueError("실행할 문항 수는 1 이상이어야 합니다.")
     config, questions, responses, records = load_run(name, golden_set, results_dir)
+    if stage == "metrics" and config["settings"].get("context_mode") == "oracle":
+        raise ValueError("Oracle 실험에서는 근거 품질과 Recall@5를 계산하지 않습니다.")
     config_path = results_dir / name / "run_config.json"
     output = results_dir / name / "evaluations.jsonl"
     selected = set(responses if ids is None else ids)

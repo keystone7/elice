@@ -8,12 +8,13 @@ from time import perf_counter_ns
 
 from openai import APIError
 
+from app.generator import generate_answer
 from app.rag import ask
-from app.tracing import ProgressTrace, Trace
+from app.tracing import ProgressTrace, Trace, measure, trace_question
 from app.vector_store import Index
 
 
-def _serve(pipe: Connection, index: Index, top_k: int) -> None:
+def _serve(pipe: Connection, index: Index | None, top_k: int) -> None:
     # Ctrl+C 처리는 결과 파일을 관리하는 부모 프로세스가 맡는다.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
 
@@ -21,10 +22,18 @@ def _serve(pipe: Connection, index: Index, top_k: int) -> None:
         pipe.send(("running", trace, active))
 
     with pipe:
-        while (question := pipe.recv()) is not None:
+        while (request := pipe.recv()) is not None:
+            question, context = request
             trace = ProgressTrace(publish)
             try:
-                ask(question, top_k=top_k, index=index, trace=trace)
+                if context is None:
+                    ask(question, top_k=top_k, index=index, trace=trace)
+                else:
+                    # 빈 목록도 의도된 Oracle 입력이다. 검색으로 대체하지 않는다.
+                    with trace_question(trace, question, None):
+                        trace.update(context_mode="oracle", chunks=context)
+                        with measure(trace, "total", "generation"):
+                            trace["response"] = generate_answer(question, context, trace=trace)
             except Exception as exc:
                 # 재시도는 SDK가 실패한 API 호출에 대해서만 수행한다.
                 code = getattr(exc, "status_code", None)
@@ -50,7 +59,7 @@ def _timeout(trace: Trace, active: dict[str, int], deadline: int) -> Trace:
 
 
 class Worker:
-    def __init__(self, index: Index, top_k: int, timeout_s: float):
+    def __init__(self, index: Index | None, top_k: int, timeout_s: float):
         self.index = index
         self.top_k = top_k
         self.timeout_ns = int(timeout_s * 1_000_000_000)
@@ -84,11 +93,13 @@ class Worker:
         self.pipe.close()
         self.process = None
 
-    def generate(self, question: str, save_progress: Callable[[Trace], None]) -> tuple[str, Trace]:
+    def generate(
+        self, question: str, save_progress: Callable[[Trace], None], *, context: list[dict] | None = None,
+    ) -> tuple[str, Trace]:
         if self.process is None:
             self._start()
         self.busy = True
-        self.pipe.send(question)
+        self.pipe.send((question, context))
         # 프로세스 시작과 인덱스 전달에 걸린 시간은 응답 시간에 포함하지 않는다.
         if not self.pipe.poll(60):
             raise RuntimeError("평가 프로세스가 시작되지 않았습니다.")
