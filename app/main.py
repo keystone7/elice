@@ -25,7 +25,8 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.post("/ask", response_model=AskResponse, summary="문서에 근거한 답변과 출처 조회")
+@app.post("/ask", response_model=AskResponse, response_model_exclude_none=True,
+          summary="문서에 근거한 답변과 출처 조회")
 def ask_question(body: AskRequest, request: Request):
     try:
         return ask(body.question, index=request.app.state.index)

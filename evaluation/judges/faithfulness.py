@@ -59,11 +59,13 @@ def build_input(row: dict) -> dict:
     }
 
 
-def evaluate(row: dict, *, prompt: str | None = None) -> JudgeCall:
+def evaluate(
+    row: dict, *, prompt: str | None = None, previous: dict | None = None,
+) -> JudgeCall:
     """한 문항만 평가한다. 실험 단위 실행에서는 같은 프롬프트를 전달한다."""
     if prompt is None:
         prompt = PROMPT_PATH.read_text(encoding="utf-8")
-    return call_judge("faithfulness", prompt=prompt, data=build_input(row))
+    return call_judge("faithfulness", prompt=prompt, data=build_input(row), previous=previous)
 
 
 def stage_record(call: JudgeCall) -> dict:

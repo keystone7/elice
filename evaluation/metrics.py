@@ -54,6 +54,26 @@ def _location(source: str, spans: list[dict], pages: Pages) -> Positions:
     return location
 
 
+def _spans(chunk: dict) -> list[dict]:
+    # 기존 인덱스와 Oracle 청크는 단일 페이지의 연속 구간이다.
+    return chunk.get("spans", [chunk])
+
+
+def _matches_original(chunk: dict, pages: Pages) -> bool:
+    fragments = []
+    spans = _spans(chunk)
+    if not spans or chunk["page"] not in {span["page"] for span in spans}:
+        return False
+    for span in spans:
+        start, end = span["start"], span["end"]
+        original = pages.get((chunk["source"], span["page"]))
+        if (type(start) is not int or type(end) is not int or original is None
+                or not 0 <= start < end <= len(original)):
+            return False
+        fragments.append(original[start:end])
+    return "\n".join(fragments) == chunk["text"]
+
+
 def _chunks(row: dict, pages: Pages) -> dict[int, dict]:
     chunks = row.get("chunks")
     if chunks is None and row["status"] == "timeout":
@@ -62,12 +82,9 @@ def _chunks(row: dict, pages: Pages) -> dict[int, dict]:
         raise ValueError("검색 결과 기록이 없습니다.")
     ranked = {}
     for chunk in chunks:
-        rank, source, page = chunk["rank"], chunk["source"], chunk["page"]
-        start, end = chunk["start"], chunk["end"]
-        original = pages.get((source, page))
+        rank = chunk["rank"]
         if (type(rank) is not int or rank < 1 or rank in ranked
-                or type(start) is not int or type(end) is not int or original is None
-                or not 0 <= start < end <= len(original) or original[start:end] != chunk["text"]):
+                or not _matches_original(chunk, pages)):
             raise ValueError(f"청크 순위와 원문 범위를 확인하세요. {chunk['chunk_id']}")
         ranked[rank] = chunk
     if row["status"] == "timeout" or (not ranked and not row.get("messages")):
@@ -84,7 +101,8 @@ def _chunks(row: dict, pages: Pages) -> dict[int, dict]:
 def _union(chunks: list[dict]) -> Positions:
     positions = set()
     for chunk in chunks:
-        positions.update(_positions(chunk["source"], chunk["page"], chunk["start"], chunk["end"]))
+        for span in _spans(chunk):
+            positions.update(_positions(chunk["source"], span["page"], span["start"], span["end"]))
     return positions
 
 
@@ -94,6 +112,8 @@ def _citations(response: dict, chunks: dict[int, dict]) -> Positions:
         chunk = chunks.get(citation["id"])
         if chunk is None or any(citation[k] != chunk[k] for k in ("chunk_id", "source", "page")):
             raise ValueError("최종 인용과 생성에 사용된 청크가 일치하지 않습니다.")
+        if "spans" in chunk and citation.get("pages") != sorted({s["page"] for s in chunk["spans"]}):
+            raise ValueError("인용 페이지 목록이 청크 원문과 일치하지 않습니다.")
         cited.append(chunk)
     return _union(cited)
 

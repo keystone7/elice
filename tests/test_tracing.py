@@ -197,3 +197,31 @@ class TracingTest(unittest.TestCase):
             "pdf_extraction", "preprocessing", "chunking", "document_embedding",
             "index_save", "index_verify", "total",
         })
+
+    def test_hierarchical_ingest_and_ask(self):
+        pages = [
+            {"source": "test.pdf", "page": 1, "text": "제1조(지원) ① 지원 대상은"},
+            {"source": "test.pdf", "page": 2, "text": "소속 연구자다."},
+        ]
+        with (
+            TemporaryDirectory() as folder,
+            patch("app.ingest.load_pdf", return_value=pages),
+            redirect_stdout(StringIO()),
+        ):
+            raw = Path(folder)
+            (raw / "test.pdf").touch()
+            directory = raw / "hierarchical"
+            ingest(raw, directory, dry_run=True)
+            self.assertFalse(directory.exists())
+            self.assertFalse(self.requests)
+            ingest(raw, directory)
+            config = json.loads((directory / "ingest.json").read_text(encoding="utf-8"))
+            self.assertEqual(config["chunk_strategy"], "hierarchical")
+            self.assertEqual(config["chunk_levels"], {"article": 1})
+            index = load_index(directory)
+            with patch("app.main.load_index", return_value=index), TestClient(app) as client:
+                result = client.post("/ask", json={"question": "대상은 누구인가?"})
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.json()["citations"][0]["pages"], [1, 2])
+            docs = json.loads(self.requests[-1]["messages"][1]["content"])["documents"]
+            self.assertEqual(self.requests[0]["input"], [docs[0]["text"]])

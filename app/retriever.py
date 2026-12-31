@@ -10,6 +10,8 @@ from app.vector_store import Index, load_index, search
 
 
 def ranked_chunk(rank: int, chunk: dict[str, Any]) -> dict[str, Any]:
+    if "spans" in chunk:
+        return {**chunk, "rank": rank}
     start = chunk.get("start")
     if start is None:
         # 위치를 저장하기 전의 인덱스는 500자 청크, 100자 중복으로 생성했다.

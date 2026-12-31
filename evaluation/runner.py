@@ -97,6 +97,7 @@ def _settings(
             "metadata_sha256": _digest(index_dir / "metadata.json"),
             "chunk_size": ingest.get("chunk_size", 500),
             "chunk_overlap": ingest.get("chunk_overlap", 100),
+            **({"chunk_strategy": ingest["chunk_strategy"]} if "chunk_strategy" in ingest else {}),
         },
         "embedding_model": embedding_model,
         "top_k": TOP_K,

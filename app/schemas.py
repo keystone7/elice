@@ -25,7 +25,8 @@ class AskRequest(BaseModel):
 class Citation(BaseModel):
     id: int = Field(ge=1, description="검색 결과에서 인용한 청크의 번호")
     source: str = Field(min_length=1, description="원본 문서 파일명")
-    page: int = Field(ge=1, description="원본 문서의 페이지 번호")
+    page: int = Field(ge=1, description="청크 본문이 시작하는 페이지 번호")
+    pages: list[int] | None = Field(default=None, description="상위 조항을 포함한 전체 인용 페이지")
     chunk_id: str = Field(min_length=1, description="청크 식별자")
 
 

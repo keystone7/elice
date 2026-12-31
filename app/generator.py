@@ -21,6 +21,9 @@ citation_ids에는 실제로 답변을 뒷받침하는 문서 조각의 id만 �
 answer는 빈 문자열, citation_ids는 빈 배열로 반환하세요."""
 
 
+FIXED_REFUSAL = "제공된 문서에서 답변에 필요한 근거를 찾지 못했습니다."
+
+
 class ModelAnswer(BaseModel):
     answerable: bool
     answer: str
@@ -43,12 +46,15 @@ def build_citations(
         if not 1 <= i <= len(chunks):
             return []
         chunk = chunks[i - 1]
-        citations.append({
+        citation = {
             "id": i,
             "source": chunk["source"],
             "page": chunk["page"],
             "chunk_id": chunk["chunk_id"],
-        })
+        }
+        if "spans" in chunk:
+            citation["pages"] = sorted({s["page"] for s in chunk["spans"]})
+        citations.append(citation)
     return citations
 
 
@@ -61,7 +67,7 @@ def generate_answer(
 
     insufficient = {
         "answerable": False,
-        "answer": "제공된 문서에서 답변에 필요한 근거를 찾지 못했습니다.",
+        "answer": FIXED_REFUSAL,
         "citations": [],
     }
     if not chunks:

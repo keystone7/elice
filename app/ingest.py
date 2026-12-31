@@ -1,4 +1,6 @@
+import argparse
 import json
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -7,7 +9,7 @@ import numpy as np
 from openai import APIError, APIStatusError
 from pypdf.errors import PyPdfError
 
-from app.chunker import CHUNK_OVERLAP, CHUNK_SIZE, chunk_pages
+from app.chunker import CHUNK_OVERLAP, CHUNK_SIZE, STRATEGIES, chunk_pages
 from app.embedder import embed_chunks
 from app.loader import load_pdf
 from app.preprocessor import preprocess_pages
@@ -18,18 +20,26 @@ from app.vector_store import INDEX_DIR, load_index, save_index
 RAW_DIR = Path(__file__).resolve().parent.parent / "data" / "raw"
 
 
-def ingest(raw_dir: Path = RAW_DIR, index_dir: Path = INDEX_DIR) -> None:
+def ingest(
+    raw_dir: Path = RAW_DIR, index_dir: Path = INDEX_DIR, *,
+    strategy: str = STRATEGIES[0], dry_run: bool = False,
+) -> None:
     trace = {
         "index_id": uuid4().hex,
         "started_at": datetime.now(timezone.utc).isoformat(),
         "chunk_size": CHUNK_SIZE,
         "chunk_overlap": CHUNK_OVERLAP,
+        "chunk_strategy": strategy,
         "documents": [],
         "api_calls": [],
         "timings_ms": {},
     }
     with measure(trace, "total"):
-        _build_index(raw_dir, index_dir, trace)
+        chunks = _prepare_chunks(raw_dir, trace)
+        if dry_run:
+            print("청킹 확인 완료. 임베딩 호출과 인덱스 저장을 생략했습니다.")
+            return
+        _build_index(chunks, index_dir, trace)
 
     (index_dir / "ingest.json").write_text(
         json.dumps(trace, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -37,7 +47,7 @@ def ingest(raw_dir: Path = RAW_DIR, index_dir: Path = INDEX_DIR) -> None:
     print(f"저장 위치: {index_dir}")
 
 
-def _build_index(raw_dir: Path, index_dir: Path, trace: Trace) -> None:
+def _prepare_chunks(raw_dir: Path, trace: Trace) -> list[dict]:
     pdf_paths = sorted(
         path for path in raw_dir.iterdir()
         if path.is_file() and path.suffix.lower() == ".pdf"
@@ -60,11 +70,15 @@ def _build_index(raw_dir: Path, index_dir: Path, trace: Trace) -> None:
     with measure(trace, "preprocessing"):
         cleaned = preprocess_pages(pages)
     with measure(trace, "chunking"):
-        chunks = chunk_pages(cleaned)
+        chunks = chunk_pages(cleaned, strategy=trace["chunk_strategy"])
     if not chunks:
         raise ValueError("PDF에서 임베딩할 텍스트를 찾지 못했습니다.")
-    print(f"[2/4] 청크 {len(chunks)}개를 만들었습니다.")
+    trace["chunk_levels"] = dict(Counter(c.get("level", "fixed") for c in chunks))
+    print(f"[2/4] {trace['chunk_strategy']} 청크 {len(chunks)}개 {trace['chunk_levels']}")
+    return chunks
 
+
+def _build_index(chunks: list[dict], index_dir: Path, trace: Trace) -> None:
     print("[3/4] 엘리스 API로 임베딩을 요청합니다.", flush=True)
     with measure(trace, "document_embedding"):
         embedded = embed_chunks(chunks, trace=trace)
@@ -81,8 +95,13 @@ def _build_index(raw_dir: Path, index_dir: Path, trace: Trace) -> None:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="PDF를 청킹하고 검색용 인덱스를 생성합니다.")
+    parser.add_argument("--strategy", choices=STRATEGIES, default=STRATEGIES[0])
+    parser.add_argument("--index-dir", type=Path, default=INDEX_DIR)
+    parser.add_argument("--dry-run", action="store_true", help="임베딩이나 저장 없이 청킹 결과만 확인")
+    args = parser.parse_args()
     try:
-        ingest()
+        ingest(index_dir=args.index_dir, strategy=args.strategy, dry_run=args.dry_run)
     except APIStatusError as exc:
         raise SystemExit(f"임베딩 API 요청 실패 (HTTP {exc.status_code})") from None
     except APIError as exc:

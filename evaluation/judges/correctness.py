@@ -160,12 +160,15 @@ def build_prompt(data: dict, template: str) -> str:
     return "\n\n".join(text.strip() for key, text in blocks.items() if key in needed)
 
 
-def evaluate(row: dict, question: dict, *, template: str | None = None) -> JudgeCall:
+def evaluate(
+    row: dict, question: dict, *, template: str | None = None, previous: dict | None = None,
+) -> JudgeCall:
     if template is None:
         template = PROMPT_PATH.read_text(encoding="utf-8")
     data = build_input(row, question)
     return call_judge(
-        "correctness", prompt=build_prompt(data, template), data=data, parts=part_specs(data)
+        "correctness", prompt=build_prompt(data, template), data=data,
+        parts=part_specs(data), previous=previous,
     )
 
 

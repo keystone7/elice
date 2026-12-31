@@ -37,6 +37,48 @@ python -m evaluation.pipeline --run baseline --resume
 
 결과는 `results/<실험명>/report.json`에서 확인한다. 분량 제한으로 일부만 실행하면 전체 종합 점수는 보류한다. 실행 오류가 있으면 원인을 해결한 뒤 같은 실험을 재개한다. 사람의 검수가 필요한 문항은 자동으로 재채점하지 않는다. [재개와 종료 규칙](docs/evaluation.md#통합-실행과-재개)을 참고한다.
 
+## 저장된 답변을 새 기준으로 재채점하기
+
+[고정 거절문 규칙](docs/llm_judge.md#고정-거절문-판정)을 적용하고 채점 요청의 `reasoning_effort`를 Terra와 Sonnet에는 `medium`, Helium에는 `low`로 지정한다. 치명적 판정은 [단계별 교차 검증](docs/llm_judge.md#치명적-오답-교차-검증)을 거친다. 정답 조건에서 유효한 세 표가 모두 다르면 중앙값인 비치명적 오답을 채택한다. 아래 [채점 설정](#1단계-검색-근거-충실성-평가)을 준비하고, 기존 실험 두 건을 같은 기준으로 비교하려면 각 결과를 새 실험명에 저장한다. 응답 수집을 마친 실험에만 사용할 수 있다.
+
+```powershell
+# 실행 계획 확인 (API 호출과 저장 없음)
+python -m evaluation.pipeline --run baseline_medium --regrade-from baseline_v2 --dry-run
+
+# 검색·생성을 반복하지 않고 기존 답변 채점 (채점 모델 호출 비용 발생)
+python -m evaluation.pipeline --run baseline_medium --regrade-from baseline_v2
+python -m evaluation.pipeline --run hierarchical_medium --regrade-from hierarchical
+```
+
+재개는 `python -m evaluation.pipeline --run baseline_medium --resume`처럼 새 실험명으로 실행한다. 이전 규칙으로 채점한 실험은 새 이름과 `--regrade-from`으로 다시 채점한다. `--regrade-from`은 원본 응답과 생성 설정을 복사하고 이전 판정은 가져오지 않는다. 리포트에는 원래 답변 수집 당시의 사용량도 포함되므로 새로 발생한 호출은 `api_usage.by_stage`에서 채점 단계만 확인한다. `evaluation.report`의 재집계는 저장된 판정을 그대로 사용한다.
+
+## Part C 실험 1 — 법령 구조에 따른 계층형 청킹
+
+[사전 실험에서 확인한 검색 누락](docs/oracle_context.md#part-c에서-청킹과-검색을-우선-개선하는-이유)을 줄이기 위해 청킹 방식을 변경한다. 조문의 제목과 적용 조건을 함께 검색하면 원문이 잘려 누락되는 사례가 줄어 Recall@5가 상승할 것으로 예상한다. 임베딩 모델, 벡터 검색, 상위 5개 선택, 생성·채점 프롬프트는 유지한다.
+
+[청커](app/chunker.py)의 기본값은 `hierarchical`이다. 기존 인덱스는 자동으로 변환되지 않는다. 실험용 인덱스를 별도 폴더에 만들면 기본 경로의 인덱스와 기존 서버에 영향을 주지 않는다.
+
+```powershell
+# 로컬에서 두 방식의 청크 수 확인 (API 호출과 저장 없음)
+python -m app.ingest --strategy fixed --dry-run
+python -m app.ingest --strategy hierarchical --dry-run
+
+# 별도 폴더에 새 인덱스를 생성하고 30문항 평가 (유료 API 호출)
+python -m app.ingest --strategy hierarchical --index-dir data/index/hierarchical
+python -m evaluation.pipeline --run hierarchical --index-dir data/index/hierarchical
+```
+
+재개할 때는 평가 명령에 `--resume`을 추가한다. 기본 서버는 시작할 때 `data/index/`에서 인덱스를 읽는다. 기본 인덱스를 계층형으로 교체할 때는 `python -m app.ingest` 실행 후 서버를 재시작한다. Part B의 고정 길이 인덱스를 다시 만들려면 `python -m app.ingest --strategy fixed`를 사용한다.
+
+### 분할 규칙과 한계
+
+1. 전처리한 PDF에서 반복되는 법제처 머리말을 구분하고 페이지에 걸친 조문을 이어 읽는다. 같은 번호의 조문도 등장 순서대로 구분한다. 부칙은 본문과 구별해 부칙 표제를 붙인다.
+2. 500자 이내의 조는 통째로 유지한다. 긴 조는 항으로, 긴 항은 호로 나눈다. 항 번호가 없는 긴 조에 호가 있으면 바로 호로 나눈다.
+3. 더 나눌 구조가 없는 긴 본문에는 500자 길이와 100자 중첩을 적용한다. 조 제목이 없는 일반 PDF는 기존 페이지별 고정 길이 방식을 사용한다.
+4. 분리한 조문에 원문에서 가져온 문서명, 조 제목, 호의 공통 도입문을 함께 제공한다. 500자는 분할 기준이며 상위 문맥을 합친 모델 입력은 더 길 수 있다. 별도 목차나 장·절 제목의 검색, 중복 수록된 조문의 시행 시점 판별은 이번 실험의 범위에서 제외했다.
+
+두 PDF 68쪽을 대상으로 고정 길이 281개, 계층형 632개가 생성됐다. 골든 셋의 모든 등록 원문 위치가 새 청크에 보존되는지 확인했다. 다만 조·항·호가 세분되면 한 질문의 근거가 더 많은 청크에 분산될 수 있다. 각 문항에서 필수 근거의 인정 위치를 모두 덮는 최소 청크 수를 계산하면 Q30은 5개에서 6개로 증가한다. 따라서 이 문항은 계층형에서 상위 5개만으로 모든 근거를 확보할 수 없다. 실제 검색 순위에 따른 성능은 별도 평가가 필요하다.
+
 ## 필수 근거를 직접 제공하는 Oracle Context 실험
 
 검색을 생략하고 골든 셋에 등록된 PDF 원문만 생성기에 전달한다. 인덱스와 임베딩 설정은 필요 없다. [실험 설계와 리포트 읽는 법](docs/oracle_context.md)을 참고한다.
@@ -72,7 +114,16 @@ python -m evaluation.runner --run baseline --resume
 ```dotenv
 JUDGE_BASE_URL=https://mlapi.run/<Terra 엔드포인트 ID>/v1
 JUDGE_MODEL=gpt-6.1-terra
+JUDGE_CROSS_CHECK=majority
+SONNET_BASE_URL=https://mlapi.run/<Sonnet 엔드포인트 ID>/v1
+SONNET_MODEL=claude-sonnet-5-6
+HELIUM_BASE_URL=https://mlapi.run/<Helium 엔드포인트 ID>/v1
+HELIUM_MODEL=gemini-helium
 ```
+
+기본값인 `majority`에서는 Terra가 치명적 오답을 판정한 단계에만 Sonnet을 호출한다. 두 판정이 다르면 Helium을 호출한다. 별도 키가 필요하면 `SONNET_API_KEY`, `HELIUM_API_KEY`를 설정한다. 각 키를 생략하면 공용 `API_KEY`를 사용한다. Terra 단독 실험은 `JUDGE_CROSS_CHECK=off`로 실행할 수 있다. 설정을 바꾸면 새 실험명을 사용한다.
+
+`report.json`의 `cross_checks`에서 문항별 투표와 채택된 판정을 확인한다. 교차 검증 요청의 사용량은 `api_usage.by_stage`에서 `sonnet.`과 `helium.`으로 시작하는 항목을 확인한다.
 
 먼저 `evaluation.runner`로 답변을 수집한다. [채점 실행기](evaluation/judge.py)는 같은 실험의 `responses.jsonl`에 저장된 문항만 사용한다. `--dry-run`은 API 호출이나 파일 변경 없이 [채점 지침](evaluation/prompts/faithfulness.txt)과 함께 보낼 질문, 청크, 최종 답변을 화면에 표시한다.
 
@@ -80,7 +131,7 @@ JUDGE_MODEL=gpt-6.1-terra
 # 첫 문항의 채점 입력만 확인
 python -m evaluation.judge --run baseline --stage faithfulness --limit 1 --dry-run
 
-# 첫 문항 채점 (Terra 호출 비용 발생 가능)
+# 첫 문항 채점 (채점 모델 호출 비용 발생 가능)
 python -m evaluation.judge --run baseline --stage faithfulness --limit 1
 
 # 아직 채점하지 못한 문항부터 이어서 실행
@@ -99,7 +150,7 @@ python -m evaluation.judge --run baseline --stage faithfulness --resume
 # 첫 대상 문항의 실제 지침과 채점 입력 확인
 python -m evaluation.judge --run baseline --stage correctness --limit 1 --dry-run
 
-# 첫 대상 문항만 채점 (Terra 호출 비용 발생 가능)
+# 첫 대상 문항만 채점 (채점 모델 호출 비용 발생 가능)
 python -m evaluation.judge --run baseline --stage correctness --limit 1
 
 # 나머지 대상 문항과 2단계 채점 실패 문항만 실행

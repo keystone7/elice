@@ -12,7 +12,7 @@ from evaluation import client, judge, reliability, runner, schemas
 from evaluation.judges import correctness, faithfulness
 
 
-def fake_call(stage, *, data, prompt, parts=None, outcome="pass"):
+def fake_call(stage, *, data, prompt, parts=None, outcome="pass", previous=None):
     if stage == "faithfulness":
         claims = [{"claim": "10년", "reason": "기간 근거 없음"}] if outcome == "reject" else []
         result = {"has_factual_claim": True, "unsupported_claims": claims}
@@ -39,6 +39,7 @@ class ReliabilityTest(unittest.TestCase):
     def setUp(self):
         self.enterContext(redirect_stdout(StringIO()))
         self.enterContext(patch.dict(os.environ, {
+            "JUDGE_CROSS_CHECK": "off",
             "JUDGE_BASE_URL": "https://example.invalid/v1", "JUDGE_API_KEY": "mock",
             "JUDGE_MODEL": "mock-terra",
         }))

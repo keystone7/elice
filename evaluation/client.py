@@ -1,4 +1,4 @@
-"""Terra 채점 한 단계의 호출, 검증, 재시도와 비용 추적."""
+"""단계별 독립 채점과 치명적 오답 교차 검증."""
 
 import hashlib
 import json
@@ -16,6 +16,7 @@ from app.tracing import ApiRecorder
 from evaluation.schemas import (
     RESULT_TYPES,
     CorrectnessResult,
+    FaithfulnessResult,
     JudgeResult,
     PartSpec,
     Schema,
@@ -25,7 +26,10 @@ from evaluation.schemas import (
 
 
 MAX_ATTEMPTS = 3
+# 실제 요청과 재개 시 대조하는 실험 설정에 같은 추론 강도를 사용한다.
+REASONING_EFFORT = {"terra": "medium", "sonnet": "medium", "helium": "low"}
 ENV_PATH = Path(__file__).resolve().parents[1] / ".env"
+SONNET_OUTPUT = Path(__file__).resolve().parent / "prompts" / "sonnet_output.txt"
 
 
 class JudgeCall(Schema):
@@ -42,6 +46,7 @@ class JudgeCall(Schema):
     attempts: int
     error: dict | None
     usage: dict[str, int | None]
+    cross_check: dict | None = None
 
 
 def _total_usage(calls: list[dict]) -> dict[str, int | None]:
@@ -62,27 +67,54 @@ class JudgeRequestError(RuntimeError):
         super().__init__(f"{record.stage} 채점 중단 (HTTP {record.error['status_code']})")
 
 
-def _settings() -> tuple[str, str, str]:
+def _settings(role: str = "terra") -> tuple[str, str, str]:
     load_dotenv(ENV_PATH)
-    key = os.getenv("JUDGE_API_KEY", "").strip() or os.getenv("API_KEY", "").strip()
-    url = os.getenv("JUDGE_BASE_URL", "").strip().rstrip("/")
-    model = os.getenv("JUDGE_MODEL", "").strip()
+    prefix = "JUDGE" if role == "terra" else role.upper()
+    key = os.getenv(f"{prefix}_API_KEY", "").strip() or os.getenv("API_KEY", "").strip()
+    url = os.getenv(f"{prefix}_BASE_URL", "").strip().rstrip("/")
+    model = os.getenv(f"{prefix}_MODEL", "").strip()
     if not key or not model or not url:
-        raise ValueError("JUDGE_BASE_URL, JUDGE_MODEL, JUDGE_API_KEY 또는 API_KEY 설정을 확인하세요.")
+        raise ValueError(f"{prefix}_BASE_URL, {prefix}_MODEL, {prefix}_API_KEY 또는 API_KEY 설정을 확인하세요.")
     endpoint = urlsplit(url)
     if endpoint.scheme not in {"http", "https"} or not endpoint.hostname:
-        raise ValueError("JUDGE_BASE_URL 설정을 확인하세요.")
+        raise ValueError(f"{prefix}_BASE_URL 설정을 확인하세요.")
     return key, url, model
 
 
-def judge_settings(prompt: str) -> dict:
+def _panel(enabled: bool) -> dict[str, tuple[str, str, str]]:
+    panel = {"terra": _settings()}
+    mode = os.getenv("JUDGE_CROSS_CHECK", "majority").strip()
+    if not enabled or mode == "off":
+        return panel
+    if mode != "majority":
+        raise ValueError("JUDGE_CROSS_CHECK는 majority 또는 off여야 합니다.")
+    for role in ("sonnet", "helium"):
+        panel[role] = _settings(role)
+    if len({model.split("/")[-1].lower() for _, _, model in panel.values()}) != 3:
+        raise ValueError("교차 검증에는 서로 다른 채점 모델 3개가 필요합니다.")
+    return panel
+
+
+def judge_settings(prompt: str, *, primary: bool = True) -> dict:
     """재개 시 비교할 설정만 노출한다. 인증 정보와 실제 주소는 저장하지 않는다."""
-    _, url, model = _settings()
-    return {
-        "model": model,
-        "endpoint_sha256": hashlib.sha256(url.encode()).hexdigest(),
+    panel = _panel(primary)
+    public = {
+        role: {
+            "model": model,
+            "endpoint_sha256": hashlib.sha256(url.encode()).hexdigest(),
+            "reasoning_effort": REASONING_EFFORT[role],
+        }
+        for role, (_, url, model) in panel.items()
+    }
+    settings = {
+        **public.pop("terra"),
         "prompt_version": hashlib.sha256(prompt.encode()).hexdigest(),
     }
+    if public:
+        instruction = SONNET_OUTPUT.read_text(encoding="utf-8").strip()
+        public["sonnet"]["format_version"] = hashlib.sha256(instruction.encode()).hexdigest()
+        settings["cross_check"] = {"rule": "critical_median_v2", **public}
+    return settings
 
 
 def _response_format(stage: Stage, parts: list[PartSpec]) -> dict:
@@ -121,27 +153,23 @@ def _wait_seconds(exc: APIError | None, attempt: int) -> float:
     return 0.5 * 2 ** (attempt - 1)
 
 
-def call_judge(
-    stage: Stage, *, prompt: str, data: dict, parts: list[PartSpec] | None = None
+def _call_model(
+    role: str, settings: tuple[str, str, str], stage: Stage, messages: list[dict],
+    answer: str, parts: list[PartSpec], response_format: dict,
 ) -> JudgeCall:
-    """완성된 평가 지침과 해당 단계에 공개할 데이터만 받아 한 문항을 채점한다."""
-    if stage not in RESULT_TYPES or not prompt.strip():
-        raise ValueError("채점 단계와 프롬프트를 확인하세요.")
-    answer = data.get("answer")
-    if not isinstance(answer, str) or not answer.strip():
-        raise ValueError("채점할 최종 답변이 없습니다.")
-    parts = parts or []
-    if stage != "faithfulness" and not parts:
-        raise ValueError("정답 조건 및 가독성 평가에는 세부 질문 명세가 필요합니다.")
-
-    messages = [
-        {"role": "system", "content": prompt},
-        {"role": "user", "content": json.dumps(data, ensure_ascii=False, allow_nan=False)},
-    ]
-    response_format = _response_format(stage, parts)
-    key, url, model = _settings()
+    key, url, model = settings
+    prompt = messages[0]["content"]
+    options = {"reasoning_effort": REASONING_EFFORT[role]}
+    if role == "sonnet":
+        # 이 엔드포인트는 response_format을 거부한다. 검증 규칙은 그대로 적용한다.
+        schema = json.dumps(response_format["json_schema"]["schema"], ensure_ascii=False)
+        instruction = SONNET_OUTPUT.read_text(encoding="utf-8").strip()
+        prompt += f"\n\n{instruction}\n{schema}"
+        messages = [{"role": "system", "content": prompt}, messages[1]]
+    else:
+        options["response_format"] = response_format
     trace = {}
-    recorder = ApiRecorder(trace, stage)
+    recorder = ApiRecorder(trace, stage if role == "terra" else f"{role}.{stage}")
     start = perf_counter_ns()
     fatal = False
     result = None
@@ -156,7 +184,7 @@ def call_judge(
             try:
                 response = recorder.call(
                     client.chat.completions.create,
-                    model=model, messages=messages, response_format=response_format,
+                    model=model, messages=messages, **options,
                 )
                 choices = getattr(response, "choices", None)
                 choice = choices[0] if isinstance(choices, list) and choices else None
@@ -200,4 +228,114 @@ def call_judge(
     )
     if fatal:
         raise JudgeRequestError(record)
+    return record
+
+
+def _decision(result: JudgeResult | None) -> str | None:
+    if isinstance(result, FaithfulnessResult):
+        return "pass" if result.passed else "critical_error"
+    if isinstance(result, CorrectnessResult):
+        return result.verdict
+    return None
+
+
+def _select_vote(votes: dict) -> str | None:
+    """판정을 대표할 모델을 고른다. 검수 요청과 호출 실패는 표가 아니다."""
+    valid = {
+        role: vote["decision"] for role, vote in votes.items()
+        if vote["status"] == "completed" and vote["decision"] is not None
+    }
+    decisions = list(valid.values())
+    # 두 표가 같으면 세 번째 표에 관계없이 결과가 같다. 충실성은 이 규칙으로 충분하다.
+    for role, decision in valid.items():
+        if decisions.count(decision) >= 2:
+            return role
+    # 정답 조건이 세 갈래로 나뉘면 오답은 2표, 치명적 오답은 1표다.
+    if set(decisions) == {"correct", "non_critical_error", "critical_error"}:
+        return next(role for role, decision in valid.items() if decision == "non_critical_error")
+    return None
+
+
+def call_judge(
+    stage: Stage, *, prompt: str, data: dict, parts: list[PartSpec] | None = None,
+    previous: dict | None = None,
+) -> JudgeCall:
+    """Terra의 치명적 판정만 같은 단계의 원래 입력으로 독립 검증한다."""
+    if stage not in RESULT_TYPES or not prompt.strip():
+        raise ValueError("채점 단계와 프롬프트를 확인하세요.")
+    answer = data.get("answer")
+    if not isinstance(answer, str) or not answer.strip():
+        raise ValueError("채점할 최종 답변이 없습니다.")
+    parts = parts or []
+    if stage != "faithfulness" and not parts:
+        raise ValueError("정답 조건 및 가독성 평가에는 세부 질문 명세가 필요합니다.")
+
+    messages = [
+        {"role": "system", "content": prompt},
+        {"role": "user", "content": json.dumps(data, ensure_ascii=False, allow_nan=False)},
+    ]
+    response_format = _response_format(stage, parts)
+    panel = _panel(stage != "readability")
+    saved = (previous or {}).get("cross_check") or {}
+    if saved and (
+        previous["messages"] != messages or previous["stage"] != stage
+        or previous["status"] != "failed" or len(panel) != 3
+    ):
+        raise ValueError("재개할 교차 검증의 입력 또는 상태가 다릅니다.")
+
+    # 이전 실행의 호출 비용은 previous_failures에 남는다. 완료된 표만 재사용한다.
+    votes = {}
+    results = {}
+    calls = []
+    elapsed = 0.0
+    fatal = None
+    selected = None
+    error = None
+    for role, settings in panel.items():
+        cached = saved.get("votes", {}).get(role)
+        if cached and cached["status"] != "failed":
+            if cached["model"] != settings[2]:
+                raise ValueError("교차 검증 모델이 변경됐습니다.")
+            result = parse_result(stage, json.dumps(cached["raw_result"]), answer=answer, parts=parts)
+            votes[role] = {**cached, "decision": _decision(result)}
+        else:
+            try:
+                call = _call_model(role, settings, stage, messages, answer, parts, response_format)
+            except JudgeRequestError as exc:
+                if role == "terra":
+                    raise
+                fatal, call = exc, exc.record
+            result = call.raw_result
+            if role == "terra" and (len(panel) == 1 or _decision(result) != "critical_error"):
+                return call
+            calls.extend(call.api_calls)
+            elapsed += call.elapsed_ms
+            votes[role] = call.model_dump(include={
+                "model", "prompt_version", "status", "raw_result", "attempts", "elapsed_ms", "error",
+            })
+            votes[role]["decision"] = _decision(result)
+            if call.status == "failed":
+                error = call.error
+                break
+
+        results[role] = result
+        selected = _select_vote(votes)
+        if selected is not None:
+            break
+
+    if error is not None:
+        status, effective = "failed", None
+    elif selected is not None:
+        status, effective = "completed", results[selected]
+    else:
+        status = "needs_review"
+        effective = CorrectnessResult(subquestions=[], review_reason="원문 충돌로 판정을 확정할 유효표가 부족합니다.")
+    record = JudgeCall(
+        stage=stage, model=panel["terra"][2], messages=messages,
+        prompt_version=votes["terra"]["prompt_version"], status=status, raw_result=effective,
+        api_calls=calls, elapsed_ms=elapsed, attempts=len(calls), error=error,
+        usage=_total_usage(calls), cross_check={"votes": votes, "selected": selected},
+    )
+    if fatal:
+        raise JudgeRequestError(record) from fatal
     return record

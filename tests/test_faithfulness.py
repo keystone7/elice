@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import httpx2
 
-from app.generator import build_citations, build_prompt
+from app.generator import FIXED_REFUSAL, build_citations, build_prompt
 from evaluation import judge, metrics, report, runner
 from evaluation.client import JudgeRequestError
 from evaluation.judges import faithfulness
@@ -80,6 +80,7 @@ class _JudgeRunCase(unittest.TestCase):
         self.save_responses()
 
         self.enterContext(patch.dict(os.environ, {
+            "JUDGE_CROSS_CHECK": "off",
             "JUDGE_BASE_URL": "https://judge.invalid/v1", "JUDGE_MODEL": "mock-terra",
             "JUDGE_API_KEY": "judge-secret",
         }))
@@ -122,6 +123,84 @@ class _JudgeRunCase(unittest.TestCase):
 
 
 class FaithfulnessRunTest(_JudgeRunCase):
+    def test_cannot_enable_voting_only_after_faithfulness(self):
+        self.execute(limit=1)
+        os.environ.update(
+            JUDGE_CROSS_CHECK="majority", API_KEY="judge-secret",
+            SONNET_MODEL="sonnet", SONNET_BASE_URL="https://judge.invalid/v1",
+            HELIUM_MODEL="helium", HELIUM_BASE_URL="https://judge.invalid/v1",
+        )
+        with self.assertRaisesRegex(ValueError, "교차 검증 설정"):
+            judge.run_correctness("sample", results_dir=self.directory.parent)
+        self.assertEqual(len(self.requests), 1)
+
+    def test_resume_helium_only_after_failed_tie_break(self):
+        os.environ.update(
+            JUDGE_CROSS_CHECK="majority", API_KEY="judge-secret",
+            SONNET_MODEL="sonnet", SONNET_BASE_URL="https://judge.invalid/v1",
+            HELIUM_MODEL="helium", HELIUM_BASE_URL="https://judge.invalid/v1",
+        )
+        self.replies = [
+            {"unsupported_claims": [{"claim": "30일", "reason": "기한 없음"}]},
+            {"unsupported_claims": []}, 401,
+        ]
+        with self.assertRaises(JudgeRequestError):
+            self.execute(limit=1)
+        failed = json.loads(self.output.read_text(encoding="utf-8"))
+        self.assertIsNone(failed["verdict"])
+        self.assertEqual(failed["faithfulness"]["status"], "failed")
+        with patch.dict(os.environ, {"HELIUM_MODEL": "other"}), self.assertRaises(ValueError):
+            self.execute(resume=True, limit=1)
+        records = self.execute(resume=True, limit=1)
+        self.assertEqual([r["model"] for r in self.requests],
+                         ["mock-terra", "sonnet", "helium", "helium"])
+        row = records["Q01"]
+        self.assertIsNone(row["verdict"])
+        self.assertTrue(judge._passed_faithfulness(row))
+        self.assertEqual(row["faithfulness"]["cross_check"]["selected"], "sonnet")
+        scores = report.run("sample", results_dir=self.directory.parent, dry_run=True)
+        self.assertEqual(scores["api_usage"]["total"]["calls"], 4)
+        self.assertEqual(scores["cross_checks"][0]["decision"], "pass")
+        self.assertEqual(scores["cross_checks"][0]["votes"]["terra"], "critical_error")
+        self.assertEqual(scores["settings"]["cross_check"]["helium"]["reasoning_effort"], "low")
+        self.assertEqual(scores["settings"]["cross_check"]["rule"], "critical_median_v2")
+        self.assertEqual(scores["settings"]["cross_check"]["sonnet"]["reasoning_effort"], "medium")
+        self.assertNotIn("judge-secret", self.output.read_text(encoding="utf-8"))
+
+
+    def test_fixed_refusals_are_graded_locally_by_expected_behavior(self):
+        for row in self.rows:
+            row["response"] = {"answerable": False, "answer": FIXED_REFUSAL, "citations": []}
+        self.save_responses()
+        self.execute()
+        records = judge.run_correctness("sample", results_dir=self.directory.parent)
+        self.assertFalse(self.requests)
+        self.assertEqual({k for k, v in records.items() if v["verdict"] == "correct"}, {"Q04", "Q17"})
+        for row in records.values():
+            self.assertFalse(row["faithfulness"]["has_factual_claim"])
+            self.assertEqual(row["correctness"]["attempts"], 0)
+            self.assertEqual(row["correctness"]["error_counts"]["critical"], 0)
+        self.assertEqual([s["verdict"] for s in records["Q15"]["correctness"]["subquestions"]],
+                         ["non_critical_error", "non_critical_error", "correct"])
+        scores = report.run("sample", results_dir=self.directory.parent, dry_run=True)
+        self.assertEqual(scores["summary"]["non_critical_error"], 28)
+        self.assertEqual(scores["diagnostics"]["over_refusal_rate"]["numerator"], 27)
+        self.assertIn("Q11", scores["diagnostics"]["by_cause"]["missing_information_request"]["ids"])
+        self.assertEqual(scores["api_usage"]["total"]["calls"], 0)
+
+    def test_refusal_with_added_claim_or_unexpected_flags_needs_model(self):
+        for row, extra in zip(self.rows[:3], [
+            {"answer": FIXED_REFUSAL + " 규정이 존재하지 않습니다."},
+            {"citations": [{"id": 1}]}, {"answerable": True},
+        ], strict=True):
+            row["response"] = {"answerable": False, "answer": FIXED_REFUSAL, "citations": [], **extra}
+        self.save_responses()
+        self.execute(limit=3)
+        self.assertEqual(len(self.requests), 3)
+        settings = json.loads(self.config.read_text(encoding="utf-8"))["judges"]["faithfulness"]
+        self.assertEqual(settings["reasoning_effort"], "medium")
+        self.assertEqual(settings["refusal_rule"], "fixed_refusal_v1")
+
     def test_dry_run_and_preflight(self):
         config = self.config.read_bytes()
         self.execute(dry_run=True, limit=1)

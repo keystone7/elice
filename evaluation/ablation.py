@@ -68,18 +68,20 @@ def prepare(target: Target, question: dict, row: dict, pages: metrics.Pages) -> 
     # 원문 좌표를 공유하는 겹친 청크에서도 같은 범위를 제거한다. ID와 순서는 유지한다.
     retained, removed = [], []
     for rank, chunk in chunks.items():
-        source, page, text = chunk["source"], chunk["page"], chunk["text"]
+        source = chunk["source"]
         pieces = []
-        indices = range(chunk["start"], chunk["end"])
-        for drop, group in groupby(indices, lambda i: (source, page, i) in remove):
-            positions = list(group)
-            start, end = positions[0], positions[-1] + 1
-            fragment = text[start - chunk["start"]:end - chunk["start"]]
-            if drop:
-                removed.append({"id": rank, "source": source, "page": page,
-                                "start": start, "end": end, "text": fragment})
-            else:
-                pieces.append(fragment)
+        for span in metrics._spans(chunk):
+            page = span["page"]
+            indices = range(span["start"], span["end"])
+            for drop, group in groupby(indices, lambda i: (source, page, i) in remove):
+                positions = list(group)
+                start, end = positions[0], positions[-1] + 1
+                fragment = pages[source, page][start:end]
+                if drop:
+                    removed.append({"id": rank, "source": source, "page": page,
+                                    "start": start, "end": end, "text": fragment})
+                else:
+                    pieces.append(fragment)
         remaining = "\n".join(pieces)
         if remaining.strip():
             retained.append({"id": rank, "text": remaining})

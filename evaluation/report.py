@@ -196,6 +196,22 @@ def _resources(responses: dict, records: dict) -> dict:
     }
 
 
+def _cross_checks(records: dict) -> list[dict]:
+    checks = []
+    for qid, record in records.items():
+        for stage in judge.PRIMARY_STAGES:
+            step = record.get(stage, {})
+            if check := step.get("cross_check"):
+                votes = {
+                    role: vote["decision"] or vote["status"] for role, vote in check["votes"].items()
+                }
+                checks.append({
+                    "id": qid, "stage": stage, "votes": votes,
+                    "decision": votes.get(check["selected"], step["status"]),
+                })
+    return checks
+
+
 def build_report(config: dict, questions: dict, responses: dict, records: dict) -> dict:
     diagnostic = config["settings"].get("context_mode") == "oracle"
     items = []
@@ -228,6 +244,8 @@ def build_report(config: dict, questions: dict, responses: dict, records: dict) 
         **_resources(responses, records),
         "questions": items,
     }
+    if "regrade_from" in config:
+        result["regrade_from"] = config["regrade_from"]
     if diagnostic:
         result["settings"].update(context_mode="oracle", weights=None)
         result["oracle"] = {
@@ -235,6 +253,10 @@ def build_report(config: dict, questions: dict, responses: dict, records: dict) 
                 [item for item in items if questions[item["id"]]["evidence"]], diagnostic=True,
             ),
         }
+    panel = config.get("judges", {}).get("faithfulness", {}).get("cross_check")
+    if panel:
+        result["settings"]["cross_check"] = panel
+        result["cross_checks"] = _cross_checks(records)
     return result
 
 

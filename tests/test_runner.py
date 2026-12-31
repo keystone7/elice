@@ -91,6 +91,7 @@ class RunnerTest(unittest.TestCase):
         self.addCleanup(self.server.release.set)
         url = f"http://127.0.0.1:{self.server.server_port}/v1"
         self.enterContext(patch.dict(os.environ, {
+            "JUDGE_CROSS_CHECK": "off",
             "EMBEDDING_BASE_URL": url, "LLM_BASE_URL": url, "API_KEY": "test-secret",
             "EMBEDDING_MODEL": "mock-embedding", "LLM_MODEL": "mock-llm",
             "JUDGE_BASE_URL": url, "JUDGE_MODEL": "mock-terra", "JUDGE_API_KEY": "test-secret",
@@ -262,7 +263,7 @@ class RunnerTest(unittest.TestCase):
         self.assertIsNone(done["summary"]["secondary_score"])
         self.assertEqual(done["summary"]["metrics"], {})
         self.assertEqual(pipeline.run("trial", resume=True, **options), done)
-        self.assertEqual(len(self.server.requests), 28 + 2 * 30)
+        self.assertEqual(len(self.server.requests), 28 + 2 * 28)
         self.assertFalse(any("input" in request for request in self.server.requests))
         requests = iter(r for r in self.server.requests if r["model"] == "mock-llm")
         questions = json.loads(runner.GOLDEN_SET.read_text(encoding="utf-8"))
@@ -333,6 +334,24 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(resumed["summary"]["correct"], 1)
         self.assertEqual(len(self.server.requests), 9)
         self.assertNotIn("Q01", resumed["incomplete"])
+
+    def test_regrade_reuses_only_saved_responses_and_never_regenerates(self):
+        options = self.prepare_pipeline()
+        runner.run("trial", **options)
+        before = {p.name: p.read_bytes() for p in self.output.iterdir()}
+        self.server.requests.clear()
+        opts = {"results_dir": self.results, "limit": 1}
+        pipeline.run("new", regrade_from="trial", dry_run=True, **opts)
+        self.assertFalse((self.results / "new").exists())
+        result = pipeline.run("new", regrade_from="trial", **opts)
+        self.assertEqual(result["regrade_from"], "trial")
+        self.assertEqual(result["summary"]["correct"], 1)
+        resumed = pipeline.run("new", resume=True, **opts)
+        self.assertEqual(resumed["summary"]["correct"], 2)
+        self.assertEqual([r["model"] for r in self.server.requests], ["mock-terra"] * 4)
+        self.assertEqual(before, {p.name: p.read_bytes() for p in self.output.iterdir()})
+        with self.assertRaises(FileExistsError):
+            pipeline.run("trial", regrade_from="trial", **opts)
 
     def test_pipeline_does_not_grade_a_generation_error(self):
         options = self.prepare_pipeline()

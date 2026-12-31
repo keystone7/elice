@@ -127,6 +127,7 @@ class JudgeSchemaTest(unittest.TestCase):
 class JudgeClientTest(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, {
+            "JUDGE_CROSS_CHECK": "off",
             "JUDGE_MODEL": "mock-terra", "JUDGE_BASE_URL": "https://judge.invalid/v1",
             "JUDGE_API_KEY": "", "API_KEY": "test-secret",
             "LLM_MODEL": "mock-luna", "LLM_BASE_URL": "https://generator.invalid/v1",
@@ -184,6 +185,8 @@ class JudgeClientTest(unittest.TestCase):
         self.assertEqual(self.wait.call_count, 2)
         self.assertEqual(self.requests, [self.requests[0]] * 3)
         self.assertEqual(record.messages, self.requests[0]["messages"])
+        self.assertEqual(self.requests[0]["reasoning_effort"], "medium")
+        self.assertNotIn("temperature", self.requests[0])
         self.assertEqual(record.model, "mock-terra")
         self.assertNotIn("test-secret", record.model_dump_json())
         self.assertGreater(record.elapsed_ms, 0)
@@ -258,3 +261,91 @@ class JudgeClientTest(unittest.TestCase):
         record = self.evaluate("readability", parts[:1])
         self.assertIsInstance(record.raw_result, ReadabilityResult)
         self.assertEqual(record.raw_result.clarity.score, 0)
+
+    def enable_majority(self):
+        os.environ.update(
+            JUDGE_CROSS_CHECK="majority",
+            SONNET_MODEL="sonnet", SONNET_BASE_URL="https://judge.invalid/v1",
+            HELIUM_MODEL="helium", HELIUM_BASE_URL="https://judge.invalid/v1",
+        )
+
+    def test_only_critical_triggers_blind_review_and_two_matching_votes_stop(self):
+        self.enable_majority()
+        ok = '{"has_factual_claim":true,"unsupported_claims":[]}'
+        bad = json.dumps({"has_factual_claim": True, "unsupported_claims": [
+            {"claim": "답변", "reason": "비공개 근거 판단"},
+        ]})
+        self.replies = [ok, bad, bad]
+        self.assertIsNone(self.evaluate().cross_check)
+        result = self.evaluate()
+        self.assertEqual([r["model"] for r in self.requests], ["mock-terra", "mock-terra", "sonnet"])
+        self.assertEqual(result.cross_check["selected"], "terra")
+        self.assertFalse(result.raw_result.passed)
+        self.assertEqual(result.usage["total_tokens"], 34)
+        sonnet = self.requests[-1]
+        self.assertEqual(sonnet["reasoning_effort"], "medium")
+        self.assertNotIn("response_format", sonnet)
+        self.assertEqual(sonnet["messages"][1], self.requests[1]["messages"][1])
+        self.assertNotIn("비공개 근거 판단", str(sonnet))
+        self.assertIn("unsupported_claims", sonnet["messages"][0]["content"])
+
+    def test_correctness_median_and_early_stop(self):
+        self.enable_majority()
+        correct = part_result(1, {"F1": True})
+        critical = part_result(1, {"F1": True})
+        critical["checks"][1]["errors"] = [
+            {"type": "false_claim", "severity": "critical", "reason": "모순"},
+        ]
+        minor = part_result(1, {"F1": False}, [
+            {"type": "missing_fact", "severity": "non_critical", "reason": "F1 누락"},
+        ])
+        for ballot, expected, selected in [
+            ([minor], "non_critical_error", None),
+            ([critical, critical], "critical_error", "terra"),
+            ([critical, correct, correct], "correct", "sonnet"),
+            ([critical, minor, minor], "non_critical_error", "sonnet"),
+            ([critical, minor, critical], "critical_error", "terra"),
+            ([critical, correct, critical], "critical_error", "terra"),
+            ([critical, minor, correct], "non_critical_error", "sonnet"),
+            ([critical, correct, minor], "non_critical_error", "helium"),
+        ]:
+            with self.subTest(expected=expected, selected=selected):
+                self.replies = [json.dumps({"subquestions": [p]}) for p in ballot]
+                result = self.evaluate("correctness", [PartSpec(fact_ids=["F1"])])
+                self.assertEqual(result.attempts, len(ballot))
+                self.assertEqual(result.raw_result.verdict, expected)
+                self.assertEqual(result.status, "completed")
+                self.assertEqual((result.cross_check or {}).get("selected"), selected)
+                if selected:
+                    vote = result.cross_check["votes"][selected]
+                    self.assertEqual(result.raw_result.model_dump(), vote["raw_result"])
+                if len(ballot) == 3:
+                    self.assertEqual(self.requests[-1]["model"], "helium")
+                    self.assertEqual(self.requests[-1]["messages"], self.requests[-3]["messages"])
+                    self.assertEqual(self.requests[-1]["reasoning_effort"], "low")
+                    self.assertEqual(self.requests[-2]["reasoning_effort"], "medium")
+                    self.assertEqual(self.requests[-3]["reasoning_effort"], "medium")
+
+    def test_review_request_is_not_a_third_vote(self):
+        self.enable_majority()
+        critical = part_result(1, {"F1": True})
+        critical["checks"][1]["errors"] = [
+            {"type": "false_claim", "severity": "critical", "reason": "모순"},
+        ]
+        self.replies = [
+            json.dumps({"subquestions": [critical]}),
+            json.dumps({"subquestions": [part_result(1, {"F1": True})]}),
+            json.dumps({"subquestions": [], "review_reason": "원문 충돌"}),
+        ]
+        result = self.evaluate("correctness", [PartSpec(fact_ids=["F1"])])
+        self.assertEqual(result.status, "needs_review")
+        self.assertIsNone(result.cross_check["selected"])
+        self.assertIsNone(result.raw_result.verdict)
+
+    def test_incomplete_or_duplicate_panel_is_rejected_before_call(self):
+        self.enable_majority()
+        for model in ("", "vendor/sonnet"):
+            os.environ["HELIUM_MODEL"] = model
+            with self.assertRaises(ValueError):
+                self.evaluate()
+        self.assertFalse(self.requests)

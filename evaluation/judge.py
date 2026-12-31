@@ -8,7 +8,7 @@ from pathlib import Path
 
 from evaluation import metrics, runner
 from evaluation.client import JudgeRequestError, judge_settings
-from evaluation.judges import correctness, faithfulness, readability
+from evaluation.judges import correctness, faithfulness, readability, refusal
 
 
 PRIMARY_STAGES = {
@@ -110,6 +110,13 @@ def _is_correct(record: dict) -> bool:
     return correct
 
 
+def retry_options(previous: dict, stage: str) -> dict:
+    saved = previous.get(stage, {})
+    if saved.get("status") == "failed" and saved.get("cross_check"):
+        return {"previous": saved}
+    return {}
+
+
 def _store_result(stage: str, result: dict, previous: dict, question: dict, row: dict) -> dict:
     if stage == "faithfulness":
         updated = _faithfulness_row(row["id"], result, question)
@@ -131,10 +138,24 @@ def _store_result(stage: str, result: dict, previous: dict, question: dict, row:
 
 
 def _message(stage: str, result: dict) -> str:
+    message = _result_message(stage, result)
+    if check := result.get("cross_check"):
+        votes = ", ".join(
+            f"{role}={vote['decision'] or vote['status']}" for role, vote in check["votes"].items()
+        )
+        return f"{message} ({votes})"
+    return message
+
+
+def _result_message(stage: str, result: dict) -> str:
+    if result.get("method") == refusal.RULE:
+        if stage == "faithfulness":
+            return "고정 거절문 · 사실 주장 없음 (Python)"
+        return "고정 거절문 · " + ("정답" if result["passed"] else "비치명적 오답") + " (Python)"
     if result["status"] == "failed":
         return f"채점 실패 ({result['error']['type']})"
     if result["status"] == "needs_review":
-        return "원문 충돌로 검수 대기"
+        return "검수 대기 · " + result["review_reason"]
     if result["status"] == "skipped":
         return "시간 초과로 채점 생략"
     if stage == "readability":
@@ -233,7 +254,9 @@ def load_run(name: str, golden_set: Path, results_dir: Path) -> tuple[dict, dict
 
 
 def stage_settings(stage: str, template: str, config: dict, questions: dict) -> dict:
-    settings = judge_settings(template)
+    settings = judge_settings(template, primary=stage in PRIMARY_STAGES)
+    if stage in PRIMARY_STAGES:
+        settings["refusal_rule"] = refusal.RULE
     if stage == "correctness":
         settings["criteria_version"] = 1
         settings["subquestions"] = {
@@ -244,6 +267,10 @@ def stage_settings(stage: str, template: str, config: dict, questions: dict) -> 
         settings["criteria_version"] = 1
         settings["summary_conciseness_weight"] = readability.SUMMARY_WEIGHT
     judges = config.get("judges", {})
+    if stage in PRIMARY_STAGES:
+        for name in PRIMARY_STAGES:
+            if name in judges and judges[name].get("cross_check") != settings.get("cross_check"):
+                raise ValueError("충실성과 정답 조건의 교차 검증 설정이 다릅니다. 새 실험을 사용하세요.")
     if stage in judges and judges[stage] != settings:
         raise ValueError("채점 모델, 주소, 프롬프트 또는 기준이 변경됐습니다. 새 실험을 사용하세요.")
     return settings
@@ -311,6 +338,10 @@ def _run(
             if dry_run:
                 print(f"[{qid}] timeout")
             continue
+        if stage in PRIMARY_STAGES and refusal.matches(row):
+            if dry_run:
+                print(f"[{qid}] {_message(stage, refusal.stage_record(stage, questions[qid]))}")
+            continue
         try:
             if stage == "faithfulness":
                 data = faithfulness.build_input(row)
@@ -339,12 +370,15 @@ def _run(
         fatal = None
         if row["status"] == "timeout":
             result = {"status": "skipped", "reason": "timeout"}
+        elif stage in PRIMARY_STAGES and refusal.matches(row):
+            result = refusal.stage_record(stage, questions[qid])
         else:
+            retry = retry_options(records.get(qid, {}), stage)
             try:
                 if stage == "faithfulness":
-                    call = faithfulness.evaluate(row, prompt=template)
+                    call = faithfulness.evaluate(row, prompt=template, **retry)
                 else:
-                    call = module.evaluate(row, questions[qid], template=template)
+                    call = module.evaluate(row, questions[qid], template=template, **retry)
             except JudgeRequestError as exc:
                 fatal = exc
                 call = exc.record

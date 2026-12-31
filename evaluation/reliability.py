@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from evaluation import ablation, alignment, client, judge, metrics, runner
-from evaluation.judges import correctness, faithfulness
+from evaluation.judges import correctness, faithfulness, refusal
 
 
 def _write(path: Path, value: dict) -> None:
@@ -29,6 +29,10 @@ def _inputs(config, questions, responses, baseline, templates):
         timeout = row["status"] == "timeout"
         alignment._machine_result(record, timeout)
         if timeout:
+            continue
+        if record["faithfulness"].get("method") == refusal.RULE:
+            if not refusal.matches(row) or record["correctness"].get("method") != refusal.RULE:
+                raise ValueError(f"{qid}의 고정 거절문 판정과 응답이 다릅니다.")
             continue
         inputs[qid] = {}
         for stage, prompt in templates.items():
@@ -104,17 +108,19 @@ def _report(baseline, trials, ids, audit):
             items.append({**audit[qid], "before": before, "after": after, "success": success})
         else:
             timeout = first["faithfulness"].get("reason") == "timeout"
+            fixed = first["faithfulness"].get("method") == refusal.RULE
             rounds = []
             for record in records:
-                if timeout or record.get("verdict") is not None:
-                    rounds.append(alignment._machine_result(first if timeout else record, timeout))
+                if timeout or fixed or record.get("verdict") is not None:
+                    rounds.append(alignment._machine_result(first if timeout or fixed else record, timeout))
                 else:
                     step = record.get("correctness", record.get("faithfulness", {}))
                     rounds.append({"verdict": None, "status": step.get("status", "pending"),
                                    "review_reason": step.get("review_reason"), "error": step.get("error")})
             verdicts = [item["verdict"] for item in rounds]
             success = None if None in verdicts else len(set(verdicts)) == 1
-            items.append({"id": qid, "timeout": timeout, "rounds": rounds, "success": success})
+            items.append({"id": qid, "timeout": timeout, "fixed_refusal": fixed,
+                          "rounds": rounds, "success": success})
 
     calls = []
     for trial in trials.values():
@@ -133,6 +139,8 @@ def _report(baseline, trials, ids, audit):
     }
     if not audit:
         report["without_timeout"] = _rate([item for item in items if not item["timeout"]])
+        report["model_only"] = _rate([item for item in items
+                                      if not item["timeout"] and not item["fixed_refusal"]])
     return report
 
 
@@ -214,7 +222,8 @@ def run(
             while stage := _next(records.get(k, {}), consistency):
                 fatal = None
                 try:
-                    call = client.call_judge(stage, **inputs[k][stage])
+                    retry = judge.retry_options(records.get(k, {}), stage)
+                    call = client.call_judge(stage, **inputs[k][stage], **retry)
                 except client.JudgeRequestError as exc:
                     fatal, call = exc, exc.record
                 step = judge.STAGES[stage].stage_record(call)
@@ -263,7 +272,8 @@ def main() -> None:
         raise SystemExit(str(exc)) from None
     if args.dry_run or args.preview:
         return
-    for key, label in (("summary", "전체"), ("without_timeout", "시간 초과 제외")):
+    for key, label in (("summary", "전체"), ("without_timeout", "시간 초과 제외"),
+                       ("model_only", "모델 채점만")):
         if key in report:
             rate = report[key]
             if rate["percent"] is not None:
