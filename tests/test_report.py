@@ -1,6 +1,10 @@
+import json
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from evaluation import aggregate
 from evaluation.report import _compare_baseline, build_report
 
 
@@ -31,6 +35,71 @@ def grade(verdict="correct", errors=(), *, claim=True, recall=100, quality=50):
             "evidence_quality": {"status": "completed", "score": quality},
         },
     }
+
+
+class AggregateTest(unittest.TestCase):
+    def setUp(self):
+        self.names = ["one", "two", "three"]
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        (self.root / "one").mkdir()
+        self.data = {}
+        for i, name in enumerate(self.names):
+            config = {"run_name": name, "settings": {"golden_set_sha256": "abc"}}
+            questions = {key: dict(question(), id=key) for key in "abcd"}
+            responses = {key: {"status": "completed", "time": i} for key in questions}
+            records = {
+                "a": grade(quality=60 + i * 20, recall=i * 50),
+                "b": grade("critical_error" if i == 0 else "non_critical_error"),
+                "c": grade("critical_error" if i != 0 else "correct"),
+                "d": grade(),
+            }
+            self.data[name] = (config, questions, responses, records)
+        self.data["two"][3]["a"] = grade("non_critical_error", recall=50)
+        self.data["two"][3]["d"] = grade("critical_error")
+        self.data["three"][2]["d"]["status"] = "timeout"
+        self.data["three"][3]["d"] = grade("non_critical_error")
+        self.enterContext(patch("evaluation.judge.load_run", side_effect=lambda name, *_: self.data[name]))
+
+    def test_votes_rates_and_equal_question_weights(self):
+        result = aggregate.run(self.names, results_dir=self.root)
+        self.assertEqual(json.loads((self.root / "one/aggregate.json").read_text(encoding="utf-8")), result)
+        self.assertEqual([q["verdict"] for q in result["questions"]], [
+            "correct", "non_critical_error", "critical_error", "non_critical_error",
+        ])
+        diag = result["diagnostics"]
+        self.assertEqual(diag["critical_error_rate"]["numerator"], 4)
+        self.assertEqual(diag["critical_error_rate"]["denominator"], 12)
+        self.assertEqual(diag["any_critical_ids"], ["b", "c", "d"])
+        self.assertEqual(diag["any_critical_rate"]["percent"], 75)
+        self.assertEqual(diag["unanimity_rate"]["percent"], 0)
+        self.assertEqual(diag["timeout_count"], 1)
+        metrics = result["summary"]["metrics"]
+        self.assertEqual(metrics["evidence_quality"], {"mean": 80, "count": 1})
+        self.assertEqual(metrics["recall_at_5"], {"mean": 87.5, "count": 4})
+        self.assertEqual(result["ranking_key"], [1, -1, -83.75])
+
+    def test_unanimous_and_dry_run(self):
+        for _, _, responses, records in self.data.values():
+            responses["d"]["status"] = "completed"
+            records.update({key: grade() for key in records})
+        result = aggregate.run(self.names, results_dir=self.root, dry_run=True)
+        self.assertEqual(result["diagnostics"]["unanimity_rate"]["percent"], 100)
+        self.assertEqual(result["diagnostics"]["any_critical_ids"], [])
+        self.assertFalse((self.root / "one/aggregate.json").exists())
+
+    def test_requires_three_distinct_complete_compatible_runs(self):
+        for names in [self.names[:2], ["one", "one", "three"]]:
+            with self.assertRaises(ValueError):
+                aggregate.run(names, dry_run=True)
+        with patch.dict(self.data["two"][0]["settings"], {"system_prompt": "changed"}):
+            with self.assertRaisesRegex(ValueError, "설정"):
+                aggregate.run(self.names, dry_run=True)
+        with patch.dict(self.data["two"][2], self.data["one"][2]):
+            with self.assertRaisesRegex(ValueError, "중복"):
+                aggregate.run(self.names, dry_run=True)
+        self.data["two"][3].pop("a")
+        with self.assertRaisesRegex(ValueError, "미완료"):
+            aggregate.run(self.names, dry_run=True)
 
 
 class ReportTest(unittest.TestCase):

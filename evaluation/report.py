@@ -271,7 +271,7 @@ def _compare_baseline(config: dict, current: dict, golden_set: Path, results_dir
     before = baseline[0]
     if (previous["incomplete"] or before["settings"].get("context_mode") == "oracle"
             or any(before["settings"].get(k) != config["settings"].get(k)
-                   for k in ("generation_model", "system_prompt", "timeout_s"))
+                   for k in ("generation_model", "generation_options", "system_prompt", "timeout_s"))
             or before["settings"].get("endpoint_sha256", {}).get("LLM_BASE_URL")
             != config["settings"].get("endpoint_sha256", {}).get("LLM_BASE_URL")
             or any(before.get("judges", {}).get(k) != v for k, v in config.get("judges", {}).items()

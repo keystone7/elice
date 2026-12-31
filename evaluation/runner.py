@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 import openai
 from dotenv import load_dotenv
 
-from app.generator import SYSTEM_PROMPT
+from app.generator import GENERATION_OPTIONS, SYSTEM_PROMPT
 from app.schemas import AskRequest
 from app.vector_store import INDEX_DIR, load_index
 from evaluation.worker import Worker
@@ -72,6 +72,7 @@ def _settings(
         "golden_set_sha256": _digest(golden_set),
         "endpoint_sha256": endpoints,
         "generation_model": os.environ["LLM_MODEL"].strip(),
+        "generation_options": GENERATION_OPTIONS,
         "system_prompt": SYSTEM_PROMPT,
         "timeout_s": timeout_s,
         "sdk_version": openai.__version__,

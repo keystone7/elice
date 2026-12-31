@@ -138,7 +138,34 @@ python -m evaluation.pipeline --run deduplicated_ws --index-dir data/index/dedup
 - **입력이 바뀐 3문항** — Q16·Q20·Q22에서 중복 청크가 사라졌지만 문항별 Recall@5와 최종 판정은 그대로였다. 전체 Recall@5 상승분은 실험 2-1에서 질문 임베딩 시간 초과로 검색하지 못했던 Q06에서만 발생했다.
 - **입력이 같았던 25문항** — 16문항에서 답변 본문이 달라졌다. 이 중 Q08·Q24·Q25는 비치명적 오답에서 치명적 오답으로 바뀌었다. 각각 지원 주체를 확대해 설명하거나, 지급 방식이 불분명한데도 기준일을 단정하거나, 적용 대상의 근거가 빠진 상태에서 결론을 내린 경우였다.
 
-이번 비교만으로는 중복 제거가 치명적 오답을 늘렸다고 판단하기 어렵다. 기존 [채점 일관성 실험](docs/evaluation.md#part-c-채점-일관성-실험의-한계)에서는 같은 답변을 반복 채점했다. 다음 실험에서는 저장한 입력을 고정하고 Luna의 답변을 반복 생성해 단순한 표현 차이와 근거 없는 단정의 발생 여부를 구분한다. 생성 결과의 변동 폭을 파악한 뒤 중복 제거 효과를 다시 비교한다.
+이번 비교만으로는 중복 제거가 치명적 오답을 늘렸다고 판단하기 어렵다. 기존 [채점 일관성 실험](docs/evaluation.md#part-c-채점-일관성-실험의-한계)에서는 같은 답변을 반복 채점했다. 실험 3에서는 검색부터 채점까지 전체 과정을 반복해 최종 판정의 변동을 확인했다.
+
+## Part C 실험 3 — 생성 프롬프트 개선과 3회 평가
+
+[생성 프롬프트](app/prompts/generation.txt)에 원문의 적용 범위를 보존하고, 사용자 정보와 문서 근거 중 무엇이 부족한지 구분해 확인 가능한 부분까지 답하도록 명시했다. Luna의 추론 강도는 `medium`으로 명시하고 온도는 지정하지 않았다. 실험 2-2의 인덱스와 채점 설정을 유지했다.
+
+| 실행 | 정답 | 치명적 오답 | 비치명적 오답 | 시간 초과 |
+|---|---:|---:|---:|---:|
+| `generation_prompt` | 13 | 1 | 16 | 3 |
+| `generation_prompt_2` | 11 | 0 | 19 | 3 |
+| `generation_prompt_3` | 14 | 1 | 15 | 1 |
+| 문항별 다수결 | **12** | **0** | **18** | — |
+
+세 회차에서 24/30문항(80%)의 판정이 모두 일치했다. **실제 치명적 오답은 90회 중 2회(2.22%)**였고, Q09와 Q23에서 한 번씩 발생했다(2/30문항, 6.67%). 최종 판정에서는 두 문항 모두 비치명적 오답으로 집계됐다. Q29는 세 번 모두 시간 초과였다. 근거 품질은 86.72점(10문항), Recall@5는 74.29점(28문항), 2차 종합 점수는 80.50점이다.
+
+[집계 기준과 한계](docs/evaluation.md#part-c의-3회-평가와-보조-지표)에 따라 이후 시스템 비교에는 양쪽 모두 3회 평가를 적용한다. 실험 2-2는 단일 실행이므로 이 결과만으로 프롬프트 개선 효과를 확정하기 어렵다.
+
+```powershell
+# 같은 설정으로 독립 실행 3회 (유료 API 호출, 이미 실행한 경우 생략)
+python -m evaluation.pipeline --run generation_prompt --index-dir data/index/deduplicated_ws
+python -m evaluation.pipeline --run generation_prompt_2 --index-dir data/index/deduplicated_ws
+python -m evaluation.pipeline --run generation_prompt_3 --index-dir data/index/deduplicated_ws
+
+# 저장된 세 회차를 집계 (API 호출 없음)
+python -m evaluation.aggregate --runs generation_prompt generation_prompt_2 generation_prompt_3
+```
+
+집계 결과는 첫 실행 폴더의 `results/generation_prompt/aggregate.json`에 저장한다. 각 회차의 원본 리포트는 유지한다. 저장 없이 확인하려면 집계 명령에 `--dry-run`을 추가한다.
 
 ## 필수 근거를 직접 제공하는 Oracle Context 실험
 

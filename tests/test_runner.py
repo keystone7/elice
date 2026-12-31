@@ -129,7 +129,13 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(original["messages"], self.server.requests[1]["messages"])
         config = (self.output / "run_config.json").read_text(encoding="utf-8")
         self.assertNotIn("test-secret", config)
-        self.assertEqual(json.loads(config)["settings"]["timeout_s"], 10)
+        settings = json.loads(config)["settings"]
+        self.assertEqual(settings["timeout_s"], 10)
+        self.assertEqual(original["messages"][0], {"role": "system", "content": settings["system_prompt"]})
+        options = settings["generation_options"]
+        self.assertEqual(options, {"reasoning_effort": "medium"})
+        self.assertEqual(self.server.requests[1]["reasoning_effort"], "medium")
+        self.assertNotIn("temperature", self.server.requests[1])
         with self.assertRaises(FileExistsError):
             self.execute()
         with self.assertRaises(ValueError):

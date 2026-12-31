@@ -239,21 +239,26 @@ def _decision(result: JudgeResult | None) -> str | None:
     return None
 
 
+def majority_decision(decisions: list[str]) -> str | None:
+    """모델 교차 검증과 3회 실행 집계에 같은 판정 순서를 적용한다."""
+    # 두 표가 같으면 세 번째 표에 관계없이 결과가 같다. 충실성은 이 규칙으로 충분하다.
+    for decision in decisions:
+        if decisions.count(decision) >= 2:
+            return decision
+    # 정답 조건이 세 갈래로 나뉘면 오답은 2표, 치명적 오답은 1표다.
+    if set(decisions) == {"correct", "non_critical_error", "critical_error"}:
+        return "non_critical_error"
+    return None
+
+
 def _select_vote(votes: dict) -> str | None:
     """판정을 대표할 모델을 고른다. 검수 요청과 호출 실패는 표가 아니다."""
     valid = {
         role: vote["decision"] for role, vote in votes.items()
         if vote["status"] == "completed" and vote["decision"] is not None
     }
-    decisions = list(valid.values())
-    # 두 표가 같으면 세 번째 표에 관계없이 결과가 같다. 충실성은 이 규칙으로 충분하다.
-    for role, decision in valid.items():
-        if decisions.count(decision) >= 2:
-            return role
-    # 정답 조건이 세 갈래로 나뉘면 오답은 2표, 치명적 오답은 1표다.
-    if set(decisions) == {"correct", "non_critical_error", "critical_error"}:
-        return next(role for role, decision in valid.items() if decision == "non_critical_error")
-    return None
+    selected = majority_decision(list(valid.values()))
+    return next((role for role, decision in valid.items() if decision == selected), None)
 
 
 def call_judge(
