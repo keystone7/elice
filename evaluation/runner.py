@@ -87,7 +87,8 @@ def _settings(
     embedding_model = os.getenv("EMBEDDING_MODEL", "text-embedding-3-small")
     if not embedding_model.strip():
         raise ValueError("EMBEDDING_MODEL 설정을 확인하세요.")
-    if any(call["model"] != embedding_model for call in ingest.get("api_calls", [])):
+    if (ingest.get("embedding_model", embedding_model) != embedding_model
+            or any(call["model"] != embedding_model for call in ingest.get("api_calls", []))):
         raise ValueError("인덱스와 질문의 임베딩 모델이 다릅니다.")
     return {
         **common,
@@ -98,6 +99,7 @@ def _settings(
             "chunk_size": ingest.get("chunk_size", 500),
             "chunk_overlap": ingest.get("chunk_overlap", 100),
             **({"chunk_strategy": ingest["chunk_strategy"]} if "chunk_strategy" in ingest else {}),
+            **({"duplicates_removed": ingest["duplicates_removed"]} if "duplicates_removed" in ingest else {}),
         },
         "embedding_model": embedding_model,
         "top_k": TOP_K,

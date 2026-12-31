@@ -6,6 +6,7 @@ from dotenv import load_dotenv
 from openai import OpenAI
 from pydantic import BaseModel
 
+from app.chunker import citation_pages
 from app.tracing import ApiRecorder, Trace, measure
 
 
@@ -53,7 +54,7 @@ def build_citations(
             "chunk_id": chunk["chunk_id"],
         }
         if "spans" in chunk:
-            citation["pages"] = sorted({s["page"] for s in chunk["spans"]})
+            citation["pages"] = citation_pages(chunk)
         citations.append(citation)
     return citations
 

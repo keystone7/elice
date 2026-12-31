@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 from time import perf_counter_ns
 
+from app.chunker import citation_pages
 from app.ingest import RAW_DIR
 from app.loader import load_pdf
 from app.preprocessor import preprocess_pages
@@ -60,18 +61,25 @@ def _spans(chunk: dict) -> list[dict]:
 
 
 def _matches_original(chunk: dict, pages: Pages) -> bool:
-    fragments = []
-    spans = _spans(chunk)
-    if not spans or chunk["page"] not in {span["page"] for span in spans}:
-        return False
-    for span in spans:
-        start, end = span["start"], span["end"]
-        original = pages.get((chunk["source"], span["page"]))
-        if (type(start) is not int or type(end) is not int or original is None
-                or not 0 <= start < end <= len(original)):
+    for location in (chunk, *chunk.get("alternative_locations", [])):
+        fragments = []
+        spans = _spans(location)
+        if not spans or location["page"] not in {span["page"] for span in spans}:
             return False
-        fragments.append(original[start:end])
-    return "\n".join(fragments) == chunk["text"]
+        for span in spans:
+            start, end = span["start"], span["end"]
+            original = pages.get((chunk["source"], span["page"]))
+            if (type(start) is not int or type(end) is not int or original is None
+                    or not 0 <= start < end <= len(original)):
+                return False
+            fragments.append(original[start:end])
+        original_text = "\n".join(fragments)
+        if location is not chunk and location.get("whitespace_variant"):
+            if original_text.split() != chunk["text"].split():
+                return False
+        elif original_text != chunk["text"]:
+            return False
+    return True
 
 
 def _chunks(row: dict, pages: Pages) -> dict[int, dict]:
@@ -101,24 +109,71 @@ def _chunks(row: dict, pages: Pages) -> dict[int, dict]:
 def _union(chunks: list[dict]) -> Positions:
     positions = set()
     for chunk in chunks:
-        for span in _spans(chunk):
-            positions.update(_positions(chunk["source"], span["page"], span["start"], span["end"]))
+        for location in (chunk, *chunk.get("alternative_locations", [])):
+            for span in _spans(location):
+                positions.update(_positions(chunk["source"], span["page"], span["start"], span["end"]))
     return positions
 
 
-def _citations(response: dict, chunks: dict[int, dict]) -> Positions:
+def _aligned_offsets(text: str, variant: str) -> list[int | None]:
+    """공백 길이가 다른 사본의 각 문자를 대표 본문의 위치에 대응시킨다."""
+    offsets = [None] * len(variant)
+    # 단어와 그 앞 공백을 따로 맞춘다. 대표 본문에 없는 여분의 공백은 세지 않는다.
+    left = right = 0
+    for first, other in zip(re.finditer(r"\S+", text), re.finditer(r"\S+", variant), strict=True):
+        gap = min(first.start() - left, other.start() - right)
+        offsets[right:right + gap] = range(left, left + gap)
+        offsets[other.start():other.end()] = range(first.start(), first.end())
+        left, right = first.end(), other.end()
+    gap = min(len(text) - left, len(variant) - right)
+    offsets[right:right + gap] = range(left, left + gap)
+    return offsets
+
+
+def _aliases(chunks: list[dict], pages: Pages) -> dict:
+    """같은 본문의 같은 글자에 대응하는 원문 좌표를 하나로 묶는다."""
+    aliases = {}
+    for chunk in chunks:
+        if not chunk.get("alternative_locations"):
+            continue
+        # 같은 문장도 수록 위치마다 페이지 경계가 다르므로 본문 내 오프셋으로 대응한다.
+        by_offset = {}
+        for location in (chunk, *chunk["alternative_locations"]):
+            aligned = None
+            if location.get("whitespace_variant"):
+                variant = "\n".join(
+                    pages[chunk["source"], s["page"]][s["start"]:s["end"]]
+                    for s in location["spans"]
+                )
+                aligned = _aligned_offsets(chunk["text"], variant)
+            offset = 0
+            for span in location["spans"]:
+                for i in range(span["start"], span["end"]):
+                    pos = (chunk["source"], span["page"], i)
+                    key = aligned[offset] if aligned is not None else offset
+                    first = by_offset.setdefault(key, pos) if key is not None else None
+                    if first != pos:
+                        aliases[pos] = first
+                    offset += 1
+                offset += 1  # 청크를 구성할 때 원문 구간 사이에 삽입한 개행
+    return aliases
+
+
+def _citations(response: dict, chunks: dict[int, dict]) -> list[dict]:
     cited = []
     for citation in response["citations"]:
         chunk = chunks.get(citation["id"])
         if chunk is None or any(citation[k] != chunk[k] for k in ("chunk_id", "source", "page")):
             raise ValueError("최종 인용과 생성에 사용된 청크가 일치하지 않습니다.")
-        if "spans" in chunk and citation.get("pages") != sorted({s["page"] for s in chunk["spans"]}):
+        if "spans" in chunk and citation.get("pages") != citation_pages(chunk):
             raise ValueError("인용 페이지 목록이 청크 원문과 일치하지 않습니다.")
         cited.append(chunk)
-    return _union(cited)
+    return cited
 
 
-def _quality(locations: dict[str, list[Positions]], cited: Positions) -> dict:
+def _quality(locations: dict[str, list[Positions]], chunks: list[dict], pages: Pages) -> dict:
+    cited = _union(chunks)
+    aliases = _aliases(chunks, pages)
     gold = set()
     covered = []
     for eid, alternatives in locations.items():
@@ -127,13 +182,15 @@ def _quality(locations: dict[str, list[Positions]], cited: Positions) -> dict:
         gold.update(best)
         if best <= cited:
             covered.append(eid)
-    matched = len(gold & cited)
-    precision = min(1, PRECISION_FACTOR * matched / len(cited)) if cited else 0
+    # 어느 수록 위치의 근거든 인정하지만 실제로 한 번 제시한 글자는 한 번만 센다.
+    matched = len({aliases.get(pos, pos) for pos in gold & cited} - {None})
+    cited_chars = len({aliases.get(pos, pos) for pos in cited} - {None})
+    precision = min(1, PRECISION_FACTOR * matched / cited_chars) if cited_chars else 0
     recall = len(covered) / len(locations)
     return {
         "status": "completed", "score": 100 * precision * recall,
         "precision": precision, "recall": recall, "covered_ids": covered,
-        "cited_chars": len(cited), "matched_chars": matched,
+        "cited_chars": cited_chars, "matched_chars": matched,
     }
 
 
@@ -174,7 +231,7 @@ def calculate(question: dict, row: dict, verdict: str | None, pages: Pages) -> d
         elif verdict is None:
             quality = {"status": "pending", "reason": "awaiting_verdict", "score": None}
         elif verdict == "correct":
-            quality = _quality(locations, _citations(row["response"], chunks))
+            quality = _quality(locations, _citations(row["response"], chunks), pages)
         else:
             raise ValueError("알 수 없는 정오 판정입니다.")
     return {

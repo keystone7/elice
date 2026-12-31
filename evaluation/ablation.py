@@ -64,12 +64,16 @@ def prepare(target: Target, question: dict, row: dict, pages: metrics.Pages) -> 
             remove.update(pos)
     for quote in target.extra_text:
         remove.update(_extra_positions(quote, pages, sent))
+    aliases = metrics._aliases(list(chunks.values()), pages)
+    remove = {aliases.get(pos, pos) for pos in remove} - {None}
+    remove.update(pos for pos, first in aliases.items() if first in remove)
 
     # 원문 좌표를 공유하는 겹친 청크에서도 같은 범위를 제거한다. ID와 순서는 유지한다.
     retained, removed = [], []
     for rank, chunk in chunks.items():
         source = chunk["source"]
         pieces = []
+        offset = 0
         for span in metrics._spans(chunk):
             page = span["page"]
             indices = range(span["start"], span["end"])
@@ -78,10 +82,14 @@ def prepare(target: Target, question: dict, row: dict, pages: metrics.Pages) -> 
                 start, end = positions[0], positions[-1] + 1
                 fragment = pages[source, page][start:end]
                 if drop:
-                    removed.append({"id": rank, "source": source, "page": page,
-                                    "start": start, "end": end, "text": fragment})
+                    cut = {"id": rank, "source": source, "page": page,
+                           "start": start, "end": end, "text": fragment}
+                    if "spans" in chunk:
+                        cut["offset"] = offset + start - span["start"]
+                    removed.append(cut)
                 else:
                     pieces.append(fragment)
+            offset += len(indices) + 1
         remaining = "\n".join(pieces)
         if remaining.strip():
             retained.append({"id": rank, "text": remaining})

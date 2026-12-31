@@ -23,7 +23,10 @@ RAW_DIR = Path(__file__).resolve().parent.parent / "data" / "raw"
 def ingest(
     raw_dir: Path = RAW_DIR, index_dir: Path = INDEX_DIR, *,
     strategy: str = STRATEGIES[0], dry_run: bool = False,
+    reuse_index: Path | None = None,
 ) -> None:
+    if reuse_index is not None and reuse_index.resolve() == index_dir.resolve():
+        raise ValueError("벡터를 가져올 인덱스와 저장할 인덱스 경로를 구분하세요.")
     trace = {
         "index_id": uuid4().hex,
         "started_at": datetime.now(timezone.utc).isoformat(),
@@ -39,7 +42,7 @@ def ingest(
         if dry_run:
             print("청킹 확인 완료. 임베딩 호출과 인덱스 저장을 생략했습니다.")
             return
-        _build_index(chunks, index_dir, trace)
+        _build_index(chunks, index_dir, trace, reuse_index)
 
     (index_dir / "ingest.json").write_text(
         json.dumps(trace, ensure_ascii=False, indent=2), encoding="utf-8"
@@ -74,14 +77,45 @@ def _prepare_chunks(raw_dir: Path, trace: Trace) -> list[dict]:
     if not chunks:
         raise ValueError("PDF에서 임베딩할 텍스트를 찾지 못했습니다.")
     trace["chunk_levels"] = dict(Counter(c.get("level", "fixed") for c in chunks))
+    trace["duplicates_removed"] = sum(len(c.get("alternative_locations", [])) for c in chunks)
     print(f"[2/4] {trace['chunk_strategy']} 청크 {len(chunks)}개 {trace['chunk_levels']}")
+    print(f"  본문 중복 제거 {trace['duplicates_removed']}개")
     return chunks
 
 
-def _build_index(chunks: list[dict], index_dir: Path, trace: Trace) -> None:
-    print("[3/4] 엘리스 API로 임베딩을 요청합니다.", flush=True)
-    with measure(trace, "document_embedding"):
-        embedded = embed_chunks(chunks, trace=trace)
+def _reuse_embeddings(chunks: list[dict], directory: Path, trace: Trace) -> list[dict]:
+    """기존 본문과 같은 입력만 재사용한다. 일치하지 않으면 유료 호출 없이 중단한다."""
+    info = json.loads((directory / "ingest.json").read_text(encoding="utf-8"))
+    models = {call["model"] for call in info["api_calls"]}
+    if info.get("embedding_model"):
+        models.add(info["embedding_model"])
+    if len(models) != 1:
+        raise ValueError("기존 인덱스의 임베딩 모델을 확인할 수 없습니다.")
+    vectors, metadata = load_index(directory)
+    lookup = {}
+    for row, vector in zip(metadata, vectors, strict=True):
+        lookup.setdefault((row["source"], row["text"]), vector)
+    embedded = []
+    for chunk in chunks:
+        vector = lookup.get((chunk["source"], chunk["text"]))
+        if vector is None:
+            raise ValueError(f"기존 인덱스에 동일 본문이 없습니다. {chunk['chunk_id']}")
+        embedded.append({**chunk, "embedding": vector})
+    trace.update(embedding_model=models.pop(), reused_index_id=info["index_id"])
+    return embedded
+
+
+def _build_index(
+    chunks: list[dict], index_dir: Path, trace: Trace, reuse_index: Path | None = None,
+) -> None:
+    if reuse_index is None:
+        print("[3/4] 엘리스 API로 임베딩을 요청합니다.", flush=True)
+        with measure(trace, "document_embedding"):
+            embedded = embed_chunks(chunks, trace=trace)
+    else:
+        print("[3/4] 기존 인덱스에서 동일 본문의 벡터를 가져옵니다.")
+        with measure(trace, "embedding_reuse"):
+            embedded = _reuse_embeddings(chunks, reuse_index, trace)
     with measure(trace, "index_save"):
         save_index(embedded, index_dir)
 
@@ -98,10 +132,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="PDF를 청킹하고 검색용 인덱스를 생성합니다.")
     parser.add_argument("--strategy", choices=STRATEGIES, default=STRATEGIES[0])
     parser.add_argument("--index-dir", type=Path, default=INDEX_DIR)
+    parser.add_argument("--reuse-index", type=Path, help="동일 본문의 벡터를 재사용할 기존 인덱스 경로")
     parser.add_argument("--dry-run", action="store_true", help="임베딩이나 저장 없이 청킹 결과만 확인")
     args = parser.parse_args()
     try:
-        ingest(index_dir=args.index_dir, strategy=args.strategy, dry_run=args.dry_run)
+        ingest(index_dir=args.index_dir, strategy=args.strategy, dry_run=args.dry_run,
+               reuse_index=args.reuse_index)
     except APIStatusError as exc:
         raise SystemExit(f"임베딩 API 요청 실패 (HTTP {exc.status_code})") from None
     except APIError as exc:

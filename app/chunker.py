@@ -6,7 +6,7 @@ from typing import Any
 
 CHUNK_SIZE = 500
 CHUNK_OVERLAP = 100
-STRATEGIES = ("hierarchical", "fixed")
+STRATEGIES = ("hierarchical", "hierarchical_exact", "hierarchical_raw", "fixed")
 
 # 본문의 "제12조제1항에 따라" 같은 참조는 새 조의 시작으로 보지 않는다.
 ARTICLE = re.compile(r"^(제\d+조(?:의\d+)?)\s*\(([^)\n]+)\)", re.M)
@@ -41,7 +41,40 @@ def chunk_pages(
             chunks.extend(_legal_chunks(document, chunk_size, chunk_overlap))
         else:
             chunks.extend(_fixed(document, chunk_size, chunk_overlap))
-    return chunks
+    if strategy == "hierarchical_raw":
+        return chunks
+    return _deduplicate(chunks, exact=strategy == "hierarchical_exact")
+
+
+def _deduplicate(chunks: list[Page], *, exact: bool = False) -> list[Page]:
+    """같은 PDF 안에서 비교할 때만 공백을 정리하고 첫 본문과 원문 좌표를 유지한다."""
+    unique = {}
+    for chunk in chunks:
+        # 앞뒤 공백과 줄바꿈 차이는 무시하되 단어 경계를 없애지 않는다.
+        text = chunk["text"]
+        key = (chunk["source"], text if exact else " ".join(text.split()))
+        if key not in unique:
+            unique[key] = chunk
+            continue
+        first = unique[key]
+        # 조문 없는 문서의 고정 길이 조각도 중복이면 같은 위치 형식으로 보관한다.
+        for item in (first, chunk):
+            if "spans" not in item:
+                item["spans"] = [{k: item[k] for k in ("page", "start", "end")}]
+        location = {"page": chunk["page"], "spans": chunk["spans"]}
+        if text != first["text"]:
+            location["whitespace_variant"] = True
+        first.setdefault("alternative_locations", []).append(location)
+    return list(unique.values())
+
+
+def citation_pages(chunk: Page) -> list[int]:
+    """상위 조문과 동일 본문의 다른 수록 위치를 포함한 인용 페이지."""
+    return sorted({
+        span["page"]
+        for location in (chunk, *chunk.get("alternative_locations", []))
+        for span in location["spans"]
+    })
 
 
 def _fixed(pages: list[Page], chunk_size: int, chunk_overlap: int) -> list[Page]:

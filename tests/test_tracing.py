@@ -178,7 +178,7 @@ class TracingTest(unittest.TestCase):
         self.assertEqual(trace["chunks"][0]["end"], 505)
 
     def test_ingestion_records_each_batch(self):
-        pages = [{**self.pages[0], "page": i} for i in range(1, 102)]
+        pages = [{**self.pages[0], "page": i, "text": f"문서 {i}"} for i in range(1, 102)]
         with (
             TemporaryDirectory() as folder,
             patch("app.ingest.load_pdf", return_value=pages),
@@ -197,6 +197,31 @@ class TracingTest(unittest.TestCase):
             "pdf_extraction", "preprocessing", "chunking", "document_embedding",
             "index_save", "index_verify", "total",
         })
+
+    def test_deduplicate_before_embedding_and_reuse_first_vector_offline(self):
+        pages = [{"source": "test.pdf", "page": i, "text": "제1조(목적) 내용"} for i in (1, 2)]
+        with (
+            TemporaryDirectory() as folder,
+            patch("app.ingest.load_pdf", return_value=pages),
+            redirect_stdout(StringIO()),
+        ):
+            raw = Path(folder)
+            (raw / "test.pdf").touch()
+            ingest(raw, raw / "old", strategy="hierarchical_raw")
+            ingest(raw, raw / "new")
+            self.assertEqual([len(r["input"]) for r in self.requests], [2, 1])
+            offline = raw / "offline"
+            ingest(raw, offline, reuse_index=raw / "old")
+            config = json.loads((offline / "ingest.json").read_text(encoding="utf-8"))
+            self.assertEqual(config["duplicates_removed"], 1)
+            self.assertEqual(config["api_calls"], [])
+            self.assertEqual(config["embedding_model"], "test-embedding")
+            self.assertEqual(load_index(offline)[1], load_index(raw / "new")[1])
+            self.assertEqual(len(load_index(raw / "old")[1]), 2)
+            pages[1]["text"] += " 변경"
+            with self.assertRaisesRegex(ValueError, "동일 본문"):
+                ingest(raw, offline, reuse_index=raw / "old")
+            self.assertEqual(len(self.requests), 2)
 
     def test_hierarchical_ingest_and_ask(self):
         pages = [

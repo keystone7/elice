@@ -12,6 +12,91 @@ def page(text, number=1, source="test.pdf"):
 
 
 class ChunkerTest(unittest.TestCase):
+    def test_whitespace_only_deduplication_preserves_word_boundaries(self):
+        original = "신청 기한은 30일"
+        copies = [original, "  신청\n기한은  30일\t", "신청 기한은 30일\n"]
+        changed = ["신청기한은 30일", "신청 기한은 31일"]
+        pages = [page(text, n) for n, text in enumerate(copies + changed, 1)]
+        pages.append(page(original, source="other.pdf"))
+        result = chunk_pages(pages)
+        self.assertEqual([c["text"] for c in result], [original, *changed, original])
+        self.assertEqual(build_citations([1], result)[0]["pages"], [1, 2, 3])
+        self.assertEqual(len(chunk_pages(pages, strategy="hierarchical_exact")), len(pages))
+
+    def test_whitespace_variant_evidence_after_shift_is_counted_and_removed_once(self):
+        original = "제1조(신청) 제출 기한은 30일 이내다."
+        other = "제1조(신청) 제출\n  기한은\t30일 이내다."
+        raw = [page(original), page(other, 2)]
+        pages = {(p["source"], p["page"]): p["text"] for p in raw}
+        chunks = chunk_pages(raw)
+        self.assertEqual(len(chunks), 1)
+        self.assertEqual(chunks[0]["text"], original)
+        row = {
+            "id": "Q01", "status": "completed", "question": "기한은?",
+            "chunks": [ranked_chunk(1, chunks[0])],
+            "messages": [{"role": "user", "content": build_prompt("기한은?", chunks)}],
+            "response": {"answer": "30일", "citations": build_citations([1], chunks)},
+        }
+        question = {
+            "id": "Q01", "required_facts": [{"id": "F1", "evidence_ids": ["E1"]}],
+            "evidence": [{"id": "E1", "source": "test.pdf",
+                          "alternatives": [{"spans": [{"page": 2, "text": "30일"}]}]}],
+        }
+        result = metrics.calculate(question, row, "correct", pages)
+        self.assertEqual(result["recall_at_5"]["score"], 100)
+        self.assertEqual(result["evidence_quality"]["cited_chars"], len(original))
+        self.assertEqual(result["evidence_quality"]["matched_chars"], 3)
+        target = ablation.Target(id="Q01", fact_id="F1", claim="30일")
+        data, audit = ablation.prepare(target, question, row, pages)
+        self.assertNotIn("30일", data["chunks"][0]["text"])
+        self.assertEqual(audit["removed"][0]["offset"], original.index("30일"))
+        pages["test.pdf", 2] = other.replace("30일", "31일")
+        self.assertFalse(metrics._matches_original(chunks[0], pages))
+
+    def test_exact_match_per_document_only(self):
+        same = "제1조(신청) ① 10일 이내 신청한다."
+        pages = [page(same + "\n" + same), page(same, 2),
+                 page(same.replace("10일", "11일"), 3), page(same, source="other.pdf")]
+        raw = chunk_pages(pages, strategy="hierarchical_raw")
+        result = chunk_pages(pages)
+        self.assertEqual(len(raw), 5)
+        self.assertEqual([c["chunk_id"] for c in result], [raw[i]["chunk_id"] for i in (0, 3, 4)])
+        self.assertEqual([loc["spans"] for loc in result[0]["alternative_locations"]],
+                         [raw[1]["spans"], raw[2]["spans"]])
+        self.assertEqual(build_citations([1], result)[0]["pages"], [1, 2])
+        self.assertEqual(len(chunk_pages([page(same), page(same, 2)], strategy="fixed")), 2)
+
+    def test_duplicate_across_page_break_scores_once_and_supports_ablation(self):
+        text = "제1조(기한) 신청은\n30일 이내로 한다."
+        raw = [page(text), page(text.split("\n")[0], 2), page(text.split("\n")[1], 3)]
+        pages = {(p["source"], p["page"]): p["text"] for p in raw}
+        chunks = chunk_pages(raw)
+        self.assertEqual(len(chunks), 1)
+        citations = build_citations([1], chunks)
+        self.assertEqual(citations[0]["pages"], [1, 2, 3])
+        row = {
+            "id": "Q01", "status": "completed", "question": "기한은?",
+            "chunks": [ranked_chunk(1, chunks[0])],
+            "messages": [{"role": "user", "content": build_prompt("기한은?", chunks)}],
+            "response": {"answer": "30일", "citations": citations},
+        }
+        question = {
+            "id": "Q01", "required_facts": [{"id": "F1", "evidence_ids": ["E1"]}],
+            "evidence": [{"id": "E1", "source": "test.pdf",
+                          "alternatives": [{"spans": [{"page": 3, "text": "30일"}]}]}],
+        }
+        result = metrics.calculate(question, row, "correct", pages)
+        self.assertEqual(result["recall_at_5"]["score"], 100)
+        self.assertEqual(result["evidence_quality"]["cited_chars"], len(text))
+        self.assertEqual(result["evidence_quality"]["matched_chars"], 3)
+        target = ablation.Target(id="Q01", fact_id="F1", claim="30일")
+        data, audit = ablation.prepare(target, question, row, pages)
+        self.assertNotIn("30일", data["chunks"][0]["text"])
+        self.assertEqual(audit["removed"][0]["offset"], text.index("30일"))
+        chunks[0]["alternative_locations"][0]["spans"][-1]["end"] -= 1
+        with self.assertRaisesRegex(ValueError, "원문"):
+            metrics.calculate(question, row, "correct", pages)
+
     def test_article_threshold_and_repeated_numbers(self):
         first = "제2조의2(정의) ① 가\n② 나"
         text = first + "\n제2조의2(정의) 다\n부칙 <제1호>\n제1조(시행일) 라"
@@ -38,10 +123,17 @@ class ChunkerTest(unittest.TestCase):
 
     def test_fixed_fallback_and_non_legal_documents(self):
         text = "제1조(신청) " + "가" * 30
-        result = chunk_pages([page(text)], 12, 3)
+        result = chunk_pages([page(text)], 12, 3, strategy="hierarchical_raw")
         self.assertEqual([c["level"] for c in result], ["fixed"] * 3)
         self.assertTrue(all(c["text"].startswith("제1조(신청)") for c in result))
         self.assertEqual(result[0]["spans"][-1]["end"] - result[1]["spans"][-1]["start"], 3)
+        merged = chunk_pages([page(text)], 12, 3, strategy="hierarchical_exact")
+        self.assertEqual(len(merged), 2)
+        self.assertEqual(merged[1]["alternative_locations"][0]["spans"], result[2]["spans"])
+        # 제목 뒤의 공백과 개행 차이까지 무시하면 세 조각 모두 같다.
+        normalized = chunk_pages([page(text)], 12, 3)
+        self.assertEqual(len(normalized), 1)
+        self.assertEqual(len(normalized[0]["alternative_locations"]), 2)
         other = [page("연구개발과제 수행과 관련한 문서")]
         self.assertEqual(chunk_pages(other, 8, 2), chunk_pages(other, 8, 2, strategy="fixed"))
         old = chunk_pages([page(text)], 12, 3, strategy="fixed")
@@ -86,6 +178,7 @@ class ChunkerTest(unittest.TestCase):
         pages = metrics.load_pages()
         chunks = chunk_pages([page(text, n, source) for (source, n), text in pages.items()])
         self.assertEqual(len(chunks), len({c["chunk_id"] for c in chunks}))
+        self.assertEqual(len(chunks), len({(c["source"], tuple(c["text"].split())) for c in chunks}))
         self.assertTrue(all(metrics._matches_original(c, pages) for c in chunks))
         combined = metrics._union(chunks)
         for question in json.loads(runner.GOLDEN_SET.read_text(encoding="utf-8")):

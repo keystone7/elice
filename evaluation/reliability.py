@@ -81,11 +81,12 @@ def _preview(row: dict, audit: dict) -> None:
     print("답변", row["response"]["answer"])
     for doc in faithfulness.build_input(row)["chunks"]:
         text = doc["text"]
-        start = next(c["start"] for c in row["chunks"] if c["rank"] == doc["id"])
+        chunk = next(c for c in row["chunks"] if c["rank"] == doc["id"])
         for span in reversed(audit["removed"]):
             if span["id"] == doc["id"]:
-                a, b = span["start"] - start, span["end"] - start
-                text = text[:a] + "[[" + text[a:b] + "]]" + text[b:]
+                start = span["offset"] if "offset" in span else span["start"] - chunk["start"]
+                end = start + len(span["text"])
+                text = text[:start] + "[[" + text[start:end] + "]]" + text[end:]
         print(f"청크 {doc['id']} ([[ ]] 안을 제거)\n{text}\n")
 
 
