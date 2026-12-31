@@ -17,6 +17,7 @@ import openai
 from dotenv import load_dotenv
 
 from app.generator import GENERATION_OPTIONS, SYSTEM_PROMPT
+from app.references import POLICY
 from app.schemas import AskRequest
 from app.vector_store import INDEX_DIR, load_index
 from evaluation.worker import Worker
@@ -50,7 +51,10 @@ def _digest(path: Path) -> str:
 def _settings(
     golden_set: Path, index_dir: Path, timeout_s: float, *,
     oracle_contexts: dict[str, list[dict]] | None = None,
+    link_references: bool = False,
 ) -> dict:
+    if link_references and oracle_contexts is not None:
+        raise ValueError("Oracle에서는 참조 조항을 연결하지 않습니다.")
     load_dotenv(ROOT / ".env")
     urls = ["LLM_BASE_URL"]
     if oracle_contexts is None:
@@ -104,6 +108,7 @@ def _settings(
         },
         "embedding_model": embedding_model,
         "top_k": TOP_K,
+        **({"reference_linking": POLICY} if link_references else {}),
     }
 
 
@@ -136,6 +141,7 @@ def run(
     golden_set: Path = GOLDEN_SET, index_dir: Path = INDEX_DIR,
     results_dir: Path = RESULTS, timeout_s: float = TIMEOUT_S,
     oracle_contexts: dict[str, list[dict]] | None = None,
+    link_references: bool = False,
 ) -> dict[str, dict]:
     if not re.fullmatch(r"[\w-]+", name):
         raise ValueError("실험명에는 한글, 영문, 숫자, 밑줄과 하이픈을 사용하세요.")
@@ -154,7 +160,8 @@ def run(
     questions = _questions(golden_set)
     if oracle_contexts is not None and oracle_contexts.keys() != questions.keys():
         raise ValueError("모든 문항에 Oracle 입력이 필요합니다.")
-    settings = _settings(golden_set, index_dir, timeout_s, oracle_contexts=oracle_contexts)
+    settings = _settings(golden_set, index_dir, timeout_s, oracle_contexts=oracle_contexts,
+                         link_references=link_references)
     if resume:
         config = json.loads(config_path.read_text(encoding="utf-8"))
         if config["settings"] != settings or config["run_name"] != name:
@@ -174,6 +181,8 @@ def run(
     if oracle_contexts is None:
         start = perf_counter_ns()
         index = load_index(index_dir)
+        if link_references and not any(c.get("article") for c in index[1]):
+            raise ValueError("참조 조항 연결에는 조문 정보가 있는 계층형 인덱스가 필요합니다.")
         index_load_ms = (perf_counter_ns() - start) / 1_000_000
     if not resume:
         config = {
@@ -198,7 +207,7 @@ def run(
         lines[qid] = json.dumps(records[qid], ensure_ascii=False, allow_nan=False) + "\n"
         _write(responses_path, "".join(lines.values()))
 
-    with closing(Worker(index, TOP_K, timeout_s)) as worker:
+    with closing(Worker(index, TOP_K, timeout_s, link_references=link_references)) as worker:
         for qid in pending[:limit]:
             print(f"[{qid}] 실행 중", flush=True)
             context = None if oracle_contexts is None else oracle_contexts[qid]
@@ -221,9 +230,12 @@ def main() -> None:
     parser.add_argument("--run", required=True, help="results 아래의 실험명")
     parser.add_argument("--resume", action="store_true", help="같은 설정으로 미완료 문항만 실행")
     parser.add_argument("--limit", type=int, help="이번에 실행할 최대 문항 수")
+    parser.add_argument("--link-references", action="store_true", help="참조 조항 자동 연결")
+    parser.add_argument("--index-dir", type=Path, default=INDEX_DIR)
     args = parser.parse_args()
     try:
-        records = run(args.run, resume=args.resume, limit=args.limit)
+        records = run(args.run, resume=args.resume, limit=args.limit, index_dir=args.index_dir,
+                      link_references=args.link_references)
     except KeyboardInterrupt:
         raise SystemExit("실행을 중단했습니다. --resume으로 재개할 수 있습니다.") from None
     except (OSError, ValueError, RuntimeError, EOFError) as exc:

@@ -12,7 +12,7 @@
 
 API 호출 없이 `baseline_v2`의 [평가 리포트](results/baseline_v2/report.json), [판정 일관성](results/baseline_v2/reliability/consistency/report.json), [근거 제거 실험](results/baseline_v2/reliability/ablation/report.json)을 확인할 수 있다. 의존성을 설치한 뒤 `python -m evaluation.report --run baseline_v2 --dry-run`을 실행하면 저장된 기록으로 Part C 점수를 다시 계산해 출력한다.
 
-Part C에서는 [가독성을 제외한 이유](docs/evaluation.md#3-가독성을-제외한-이유)에 따라 2차 종합 점수에 근거 품질과 Recall@5를 각각 50% 반영한다. `baseline_v2`의 최초 리포트는 60.58점이고, 현재 기준으로 다시 집계한 비교 점수는 **50.72점**이다.
+Part C에서는 [가독성을 제외한 이유](docs/evaluation.md#3-가독성을-제외한-이유)에 따라 2차 종합 점수에 근거 품질과 Context Recall을 각각 50% 반영한다. 최초 벡터 검색의 Recall@5는 진단용으로 기록한다. 참조 확장 전에는 두 검색 지표가 같다. `baseline_v2`의 최초 리포트는 60.58점이고, 현재 기준으로 다시 집계한 비교 점수는 **50.72점**이다.
 
 Git에는 `results/baseline_v2/`와 Part C 최종 비교용 `results/part_c_final/`만 포함한다. 최초 실행 결과와 중간 실험은 로컬에 보존한다.
 
@@ -20,7 +20,23 @@ Git에는 `results/baseline_v2/`와 Part C 최종 비교용 `results/part_c_fina
 
 저장소 루트에서 가상환경을 활성화하고 `pip install -r requirements.txt`로 의존성을 설치한다. 아래 [답변 수집](#골든-셋-답변-수집)과 [충실성 평가](#1단계-검색-근거-충실성-평가)의 환경 변수를 모두 설정한다. `data/raw/`의 PDF와 일치하는 인덱스가 없으면 먼저 `python -m app.ingest`를 실행한다.
 
-[통합 실행기](evaluation/pipeline.py)는 답변 수집, 충실성, 정답 조건, 근거 품질과 Recall@5, 리포트 생성을 차례로 실행한다. 서버를 띄울 필요는 없다. 실제 실행에는 임베딩, 답변 생성, 채점 API 비용이 발생할 수 있다.
+[통합 실행기](evaluation/pipeline.py)는 답변 수집, 충실성, 정답 조건, 근거 품질과 검색 지표 계산, 리포트 생성을 차례로 실행한다. 서버를 띄울 필요는 없다. 실제 실행에는 임베딩, 답변 생성, 채점 API 비용이 발생할 수 있다.
+
+### 3회 반복과 자동 집계
+
+Part C의 다음 비교 기준은 [실험 4의 참조 조항 자동 연결](#part-c-실험-4--참조-조항-자동-연결)이다. [실험 2-2의 인덱스](#실험-2-2-공백과-개행-차이를-무시한-중복-제거)를 준비하고 새 실험명으로 실행한다.
+
+```powershell
+python -m evaluation.pipeline --run experiment_01 --index-dir data/index/deduplicated_ws --link-references --repeat 3
+```
+
+30문항을 세 번 순차 실행한다. 각 회차에서 새로 검색하고 답변을 생성해 채점한다. `results/experiment_01/`, `results/experiment_01_2/`, `results/experiment_01_3/`에 각각 기록하고, 세 회차가 끝나면 첫 폴더의 `aggregate.json`에 [문항별 다수결과 보조 지표](docs/evaluation.md#part-c의-3회-평가와-보조-지표)를 저장한다.
+
+- 중단 후 같은 명령 끝에 `--resume`을 붙이면 완료된 회차와 문항은 건너뛰고 남은 작업을 이어간다.
+- `--dry-run`을 붙이면 모델 호출과 파일 변경 없이 세 회차의 실행 계획을 확인한다.
+- `--limit 1`은 회차별 한 문항씩 처리한다. 전체 집계는 세 회차의 모든 문항이 완료된 뒤에 진행한다.
+
+### 단일 실행
 
 ```powershell
 # 파일 변경과 API 호출 없이 첫 문항의 시작 단계 확인
@@ -126,7 +142,7 @@ python -m evaluation.pipeline --run deduplicated_ws --index-dir data/index/dedup
 
 ### 실험 2 결과와 다음 과제
 
-**중복 제거의 최종 채택 여부는 보류하고, Luna의 답변 일관성을 먼저 개선한다.** 두 실험에서 정답을 맞힌 문항은 같았다. [시스템 비교 기준](docs/evaluation.md#1-시스템-비교-방법)상 치명적 오답이 3건 늘어난 실험 2-2가 뒤처졌지만, 세 문항 모두 Luna에 전달된 입력이 이전과 같았다.
+실험 2 종료 시점에는 중복 제거의 단독 효과에 대한 판단을 보류하고, Luna의 답변 일관성을 먼저 점검했다. 두 실험에서 정답을 맞힌 문항은 같았다. [시스템 비교 기준](docs/evaluation.md#1-시스템-비교-방법)상 치명적 오답이 3건 늘어난 실험 2-2가 뒤처졌지만, 세 문항 모두 Luna에 전달된 입력이 이전과 같았다.
 
 | 실험 | 정답 | 치명적 오답 | 비치명적 오답 | Recall@5 | 근거 품질 |
 |---|---:|---:|---:|---:|---:|
@@ -156,16 +172,77 @@ python -m evaluation.pipeline --run deduplicated_ws --index-dir data/index/dedup
 [집계 기준과 한계](docs/evaluation.md#part-c의-3회-평가와-보조-지표)에 따라 이후 시스템 비교에는 양쪽 모두 3회 평가를 적용한다. 실험 2-2는 단일 실행이므로 이 결과만으로 프롬프트 개선 효과를 확정하기 어렵다.
 
 ```powershell
-# 같은 설정으로 독립 실행 3회 (유료 API 호출, 이미 실행한 경우 생략)
-python -m evaluation.pipeline --run generation_prompt --index-dir data/index/deduplicated_ws
-python -m evaluation.pipeline --run generation_prompt_2 --index-dir data/index/deduplicated_ws
-python -m evaluation.pipeline --run generation_prompt_3 --index-dir data/index/deduplicated_ws
+# 같은 설정으로 독립 실행 3회 및 자동 집계 (유료 API 호출, 이미 실행한 경우 생략)
+python -m evaluation.pipeline --run generation_prompt --index-dir data/index/deduplicated_ws --repeat 3
 
-# 저장된 세 회차를 집계 (API 호출 없음)
+# 이미 저장된 세 회차의 집계만 다시 계산할 경우 (API 호출 없음)
 python -m evaluation.aggregate --runs generation_prompt generation_prompt_2 generation_prompt_3
 ```
 
 집계 결과는 첫 실행 폴더의 `results/generation_prompt/aggregate.json`에 저장한다. 각 회차의 원본 리포트는 유지한다. 저장 없이 확인하려면 집계 명령에 `--dry-run`을 추가한다.
+
+## Part C 실험 4 — 참조 조항 자동 연결
+
+실험 3의 Q25는 비밀 유지 의무를 정한 제40조를 찾았지만, 적용 대상을 확인하는 제39조를 찾지 못했다. [참조 연결 코드](app/references.py)는 **최초 검색 상위 5개를 순서대로 유지하고 직접 참조한 청크를 최대 3개 추가한다.** 다섯 청크를 검색 순서대로 읽고 각 본문에 등장하는 순서대로 연결한다. 이미 포함된 청크는 건너뛰고 추가한 청크의 참조는 따라가지 않는다. 참조 후보가 부족해도 벡터 검색 6~8위로 빈자리를 채우지 않는다.
+
+- 같은 문서의 조 번호와 명시된 항·호를 확인한다. 다른 문서는 `「문서명」` 또는 제1조에 정의된 약칭 `법`으로 식별한다. 부칙, 번호만으로 특정하기 어려운 복수 청크, 대상 문서를 확인할 수 없는 시행령 등은 건너뛴다. 항 번호만 있는 참조와 범위 전체의 확장은 지원하지 않는다.
+- 인덱스와 생성·채점 설정은 실험 3과 같다. 기존 5위를 교체하는 초기 설계에서는 Q28의 시행일 정보를 잃을 수 있어 추가 방식으로 바꿨다. 관련 없는 조항이 늘면 답변 정확도와 응답 시간에 영향을 줄 수 있다.
+
+```powershell
+# 기존 인덱스 재사용. 독립 실행 3회와 자동 집계 (유료 API 호출)
+python -m evaluation.pipeline --run reference_linking --index-dir data/index/deduplicated_ws --link-references --repeat 3
+```
+
+기존 고정 길이 인덱스와 이전 실험을 재현할 수 있도록 연결은 명시적으로 켠다. 재개할 때는 위 명령에 `--resume`을 추가한다. 단건 확인에는 `python -m app.rag "질문" --index-dir data/index/deduplicated_ws --link-references --trace`를 사용한다. 서버는 실행 전에 PowerShell에서 `$env:RAG_INDEX_DIR = "data/index/deduplicated_ws"`와 `$env:LINK_REFERENCES = "1"`을 설정하면 같은 방식으로 동작한다.
+
+### 실험 4 결과와 채택 근거
+
+**참조 조항 자동 연결을 채택한다.** [비교 기준](docs/evaluation.md#1-시스템-비교-방법)에서 최우선인 치명적 오답은 두 실험 모두 다수결 기준 0건이었다. 정답은 12건에서 16건으로 늘었고, 기존 정답을 잃은 문항은 없었다. 이후 개선안은 `reference_linking`의 인덱스, 생성 프롬프트, 참조 연결, 채점 설정을 유지하고 실험 대상만 바꿔 비교한다.
+
+| 지표 | 실험 3 · 연결 전 | 실험 4 · 연결 후 |
+|---|---:|---:|
+| 회차별 정답 수 | 13 / 11 / 14 | 15 / 15 / 18 |
+| 다수결 정답률 | 12/30 (40.00%) | 16/30 (53.33%) |
+| 다수결 비치명적 오답 | 18 | 14 |
+| 회차별 판정에서 치명적 오답 | 2/90 | 0/90 |
+| 세 회차 판정이 모두 일치한 문항 | 24/30 | 26/30 |
+| Recall@5 (28문항) | 74.29점 | 74.29점 |
+| Context Recall (28문항) | 74.29점 | 79.64점 |
+| 근거 품질 | 86.72점 (10문항) | 87.05점 (14문항) |
+| 2차 종합 점수 | 80.50점 | 83.34점 |
+
+실험 4에서 [요청별로 연결 전후를 비교](docs/evaluation.md#참조-조항-연결-측정)하면 필수 근거를 더 찾은 문항과 다수결 정답으로 바뀐 문항이 정확히 일치한다. 네 문항 모두 두 실험의 최초 5개 청크와 순서가 세 회차 내내 같았고, 연결 후 답변 12개 모두 새로 확보한 조항을 인용했다.
+
+| 문항 | 추가로 인용한 근거 | Recall@5 → Context Recall | 정답 횟수 변화 |
+|---|---|---:|---:|
+| Q19 | 연구개발비 사용 기준 제83조제3항의 회수 금액 반납 기한 | 75 → 100 | 0/3 → 2/3 |
+| Q21 | 혁신법 제13조제3항의 직접비·간접비 구분 | 50 → 100 | 0/3 → 3/3 |
+| Q25 | 혁신법 제40조가 참조한 제39조의 적용 대상 | 50 → 100 | 0/3 → 3/3 |
+| Q30 | 혁신법 제15조제1항제3호의 특별평가 사유 | 50 → 75 | 0/3 → 3/3 |
+
+### 비용과 해석의 한계
+
+- **입력량이 늘었다.** 90회 중 63회에 총 108개 청크를 추가했다. 평균 전달량은 5개에서 6.2개로, 생성 입력은 약 1,790토큰에서 2,042토큰으로 14% 늘었다. 토큰 수는 사용량이 기록된 83회와 86회의 평균이다. 시간 초과는 7회에서 4회로 줄었지만 Q29는 두 실험 모두 세 번씩 생성 중 시간 초과가 발생했다.
+- **추가 근거만으로 해결되지 않은 문제가 있다.** 과잉 거절로 분류된 응답은 7회에서 10회로 늘었다. 최초 5개에 필요한 조항으로 이어지는 참조가 없거나, 참조가 모호하거나, 추가 한도를 넘으면 근거를 놓칠 수 있다. 근거 품질은 정답 중 필수 근거가 있는 문항만 평가해 두 실험의 대상이 다르다.
+- **30문항의 반복 평가에는 불확실성이 남는다.** 두 실험의 최초 5개가 일치한 요청은 90쌍 중 87쌍이었다. 실험 4에서도 Q12·Q19·Q24·Q27은 회차별 판정이 갈렸다. Q19의 반납 기산점과 Q30의 잔액 처리 예외는 첫 회차 채점 모델 사이에서도 이견이 있었다. 특히 Q30은 등록 근거 하나를 놓치고도 정답을 받았다. 최종 보고 전 두 사례를 검토한다. 이번 결과만으로 치명적 오답 위험이 사라졌다고 볼 수 없다.
+
+로컬의 `results/reference_linking/aggregate.json`에서 `summary.metrics`와 `diagnostics.reference_linking`, `diagnostics.context_usage`를 확인할 수 있다. 실험 3은 저장된 세 회차를 같은 집계 코드로 다시 계산했다.
+
+### 다음 실험 후보 — 벡터 검색과 키워드 검색 결합
+
+실험 4의 오답 14문항을 최종 입력에 포함된 필수 근거에 따라 나눴다. 근거 누락과 생성 오류가 함께 발생할 수 있어 이 분류만으로 오답 원인을 확정할 수 없다.
+
+| Context Recall | 문항 | 관찰한 문제 |
+|---|---|---|
+| 0점 | Q02·Q11·Q14 | 참조를 추가해도 등록된 근거를 하나도 확보하지 못했다. |
+| 0점 초과 100점 미만 | Q06·Q15·Q22·Q23·Q29 | 일부 근거를 놓쳤다. Q29는 시간 초과도 별도로 점검해야 한다. |
+| 100점 | Q03·Q09·Q12·Q13·Q18·Q24 | 필수 사실이나 절차 순서, 비교 내용, 추가 정보 요청 등이 답변에서 빠졌다. |
+
+검색 단계만 예비 점검했다. `deduplicated_ws`의 595개 청크 본문과 질문을 소문자로 바꾸고, 각 단어(`\w+`) 안에서 연속된 두 글자를 토큰으로 사용했다. BM25는 `k1=1.5`, `b=0.75`로 계산하고 질문의 중복 토큰은 한 번만 반영했다. 동점은 인덱스 순서를 따랐다.
+
+필수 근거가 있는 28문항에서 BM25 단독 Recall@5는 **87.20점**이었다. 벡터 검색(74.29점)이 놓친 Q02·Q11·Q14에서 각각 50점, 100점, 75점을 얻었지만 Q13과 Q28은 100점에서 각각 75점과 66.67점으로 떨어졌다. 같은 참조 연결을 적용한 BM25의 Context Recall은 88.99점이었다. 이 점수는 같은 골든 셋에서 탐색한 결과로, 답변 생성과 채점은 수행하지 않았다.
+
+다음 후보는 두 검색의 순위를 결합하는 RRF(Reciprocal Rank Fusion)다. 각 청크가 두 검색에서 받은 순위에 따라 점수를 합산해 상위 5개를 고른다. 참조 추가 한도는 3개로 유지한다. 벡터 단독, BM25 단독, 결합 방식의 근거 확보와 손실을 먼저 비교하고, 이후 3회 생성·채점으로 치명적 오답과 정답 수를 확인한다.
 
 ## 필수 근거를 직접 제공하는 Oracle Context 실험
 
@@ -247,7 +324,7 @@ python -m evaluation.judge --run baseline --stage correctness --resume
 
 첫 실행 때는 `--resume` 없이 1단계 기록에 `correctness`를 추가한다. `--ids`와 `--limit`도 지원한다. 1단계를 실행하지 않은 문항과 통과하지 못한 문항은 자동으로 건너뛴다. 2단계가 완료되면 `verdict`에서 정답, 치명적 오답, 비치명적 오답을 구분할 수 있다. 채점 실패와 검수 대기는 판정을 보류한다.
 
-## 근거 품질과 Recall@5 계산
+## 근거 품질과 검색 지표 계산
 
 답변 수집 때 사용한 PDF를 `data/raw/`에 둔다. [지표 계산 모듈](evaluation/metrics.py)은 원문을 다시 전처리한 뒤 저장된 검색 청크와 최종 인용을 [골든 셋의 원문 위치](docs/golden_set.md#원문-위치와-여러-페이지에-걸친-근거)에 대조한다. 임베딩과 LLM API를 호출하지 않는다.
 
@@ -262,11 +339,12 @@ python -m evaluation.judge --run baseline --stage metrics
 python -m evaluation.judge --run baseline --stage metrics --resume
 ```
 
-답변 수집 직후에도 Recall@5를 계산할 수 있다. 이때 정오가 미확정인 문항의 근거 품질은 `pending`으로 두고, 정오 판정 후 위의 `--resume` 명령으로 채운다.
+답변 수집 직후에도 Recall@5와 Context Recall을 계산할 수 있다. 이때 정오가 미확정인 문항의 근거 품질은 `pending`으로 두고, 정오 판정 후 위의 `--resume` 명령으로 채운다.
 
 | `evaluations.jsonl`의 필드 | 평가 대상과 기록 내용 |
 |---|---|
 | `metrics.recall_at_5` | 필수 근거가 있는 문항의 상위 5개 청크에서 온전히 찾은 근거 ID와 점수. 검색 전 시간 초과는 0점이며 검색을 마쳤다면 확보한 청크로 계산한다. |
+| `metrics.context_recall` | 최종 생성 입력에서 온전히 찾은 근거 ID와 점수. 추가한 참조 청크까지 포함한다. |
 | `metrics.evidence_quality` | 필수 근거가 있는 정답의 최종 인용에서 중복을 제거한 글자 수, 필수 근거와 겹친 글자 수, 온전히 인용한 근거 ID, 정밀도, 인용률과 점수. 인용이 없으면 0점이다. |
 
 각 지표의 `score`는 100점 만점이다. 평가 제외(`skipped`)와 판정 대기(`pending`)는 `null`로 구분한다. [계산식과 예시](docs/evaluation.md#4-근거-품질)를 참고한다.

@@ -225,7 +225,8 @@ def _measure(
             continue
         records[qid] = {**record, "metrics": result}
         print(f"[{qid}] 근거 품질 {_display_score(result['evidence_quality'])}, "
-              f"Recall@5 {_display_score(result['recall_at_5'])}")
+              f"Recall@5 {_display_score(result['recall_at_5'])}, "
+              f"Context Recall {_display_score(result['context_recall'])}")
 
     if not dry_run:
         if "metrics" not in config:
@@ -285,7 +286,7 @@ def _run(
         raise ValueError("실행할 문항 수는 1 이상이어야 합니다.")
     config, questions, responses, records = load_run(name, golden_set, results_dir)
     if stage == "metrics" and config["settings"].get("context_mode") == "oracle":
-        raise ValueError("Oracle 실험에서는 근거 품질과 Recall@5를 계산하지 않습니다.")
+        raise ValueError("Oracle 실험에서는 근거 품질과 검색 지표를 계산하지 않습니다.")
     config_path = results_dir / name / "run_config.json"
     output = results_dir / name / "evaluations.jsonl"
     selected = set(responses if ids is None else ids)
@@ -412,7 +413,7 @@ def run_metrics(name: str, **options) -> dict[str, dict]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="저장한 응답을 채점하거나 근거 품질과 Recall@5를 계산합니다.")
+    parser = argparse.ArgumentParser(description="저장한 응답을 채점하거나 근거 품질과 검색 지표를 계산합니다.")
     parser.add_argument("--run", required=True, help="답변을 수집한 실험명")
     parser.add_argument("--stage", required=True, choices=[*STAGES, "metrics"])
     parser.add_argument("--ids", nargs="+", help="선택할 문항 ID 목록")

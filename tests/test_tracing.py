@@ -120,6 +120,22 @@ class TracingTest(unittest.TestCase):
         self.assertEqual(self.requests[:2], self.requests[2:4])
         self.assertEqual(self.requests[:2], self.requests[4:])
 
+    def test_server_uses_linked_article_for_generation_and_citation(self):
+        texts = ["제1조(적용) 제6조에 따른다."] + [f"제{i}조(제목) 본문" for i in range(2, 7)]
+        chunks = chunk_pages([{"source": "test.pdf", "page": 1, "text": "\n".join(texts)}])
+        index = (np.array([[1, 0]] * 6, dtype=np.float32), chunks)
+        self.citation_ids = [6]
+        with (
+            patch.dict(os.environ, {"LINK_REFERENCES": "1", "RAG_INDEX_DIR": "test-index"}),
+            patch("app.main.load_index", return_value=index) as load,
+            TestClient(app) as client,
+        ):
+            response = client.post("/ask", json={"question": "질문"})
+        load.assert_called_once_with("test-index")
+        self.assertEqual(response.json()["citations"][0]["chunk_id"], chunks[5]["chunk_id"])
+        docs = json.loads(self.requests[1]["messages"][1]["content"])["documents"]
+        self.assertEqual([d["text"] for d in docs], texts)
+
     def test_retries_and_invalid_citations(self):
         self.failures = [("test-embedding", 429)]
         self.citation_ids = [9]

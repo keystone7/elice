@@ -153,6 +153,7 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(summary["metrics"], {
             "evidence_quality": {"count": 1, "mean": 50},
             "recall_at_5": {"count": 2, "mean": 50},
+            "context_recall": {"count": 2, "mean": 50},
         })
         self.assertEqual(result["ranking_key"], [1, -2, -50])
         self.assertEqual(result["by_question_type"]["fact"]["correct"], 2)
@@ -162,6 +163,23 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(diagnostics["hallucination_rate"], {
             "numerator": 1, "denominator": 2, "percent": 50,
         })
+
+    def test_input_usage_excludes_missing_usage_and_embedding_tokens(self):
+        for row in self.responses.values():
+            row.update(messages=[{}], chunks=[{}] * 5, api_calls=[
+                {"stage": "query_embedding", "usage": {"input_tokens": 4}},
+                {"stage": "llm_call", "usage": None},
+            ])
+        self.responses["a"]["api_calls"][1]["usage"] = {"input_tokens": 125}
+        usage = self.report()["diagnostics"]["context_usage"]
+        self.assertEqual(usage["context_chunks"], {"count": 2, "mean": 5})
+        self.assertEqual(usage["generation_input_tokens"], {"count": 1, "mean": 125})
+
+    def test_missing_context_score_for_expanded_input_is_not_replaced_by_vector_score(self):
+        self.responses["a"]["chunks"] = [{}] * 6
+        result = self.report()
+        self.assertEqual(result["incomplete"], {"a": ["context_recall.missing"]})
+        self.assertIsNone(result["ranking_key"])
 
     def test_all_incorrect_and_timeout(self):
         self.responses["a"]["status"] = "timeout"

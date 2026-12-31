@@ -14,7 +14,7 @@ from app.tracing import ProgressTrace, Trace, measure, trace_question
 from app.vector_store import Index
 
 
-def _serve(pipe: Connection, index: Index | None, top_k: int) -> None:
+def _serve(pipe: Connection, index: Index | None, top_k: int, link_references: bool) -> None:
     # Ctrl+C 처리는 결과 파일을 관리하는 부모 프로세스가 맡는다.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
 
@@ -27,7 +27,7 @@ def _serve(pipe: Connection, index: Index | None, top_k: int) -> None:
             trace = ProgressTrace(publish)
             try:
                 if context is None:
-                    ask(question, top_k=top_k, index=index, trace=trace)
+                    ask(question, top_k=top_k, index=index, trace=trace, link_references=link_references)
                 else:
                     # 빈 목록도 의도된 Oracle 입력이다. 검색으로 대체하지 않는다.
                     with trace_question(trace, question, None):
@@ -59,8 +59,9 @@ def _timeout(trace: Trace, active: dict[str, int], deadline: int) -> Trace:
 
 
 class Worker:
-    def __init__(self, index: Index | None, top_k: int, timeout_s: float):
+    def __init__(self, index: Index | None, top_k: int, timeout_s: float, *, link_references: bool = False):
         self.index = index
+        self.link_references = link_references
         self.top_k = top_k
         self.timeout_ns = int(timeout_s * 1_000_000_000)
         self.process = None
@@ -71,7 +72,7 @@ class Worker:
         self.pipe, child = context.Pipe()
         try:
             process = context.Process(
-                target=_serve, args=(child, self.index, self.top_k), daemon=True
+                target=_serve, args=(child, self.index, self.top_k, self.link_references), daemon=True
             )
             process.start()
             self.process = process

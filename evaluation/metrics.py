@@ -1,4 +1,4 @@
-"""전처리된 페이지의 문자 위치로 근거 품질과 Recall@5를 계산한다."""
+"""원문 위치로 최초 검색, 최종 문맥, 인용에서 확보한 근거를 각각 측정한다."""
 
 import re
 from pathlib import Path
@@ -82,10 +82,7 @@ def _matches_original(chunk: dict, pages: Pages) -> bool:
     return True
 
 
-def _chunks(row: dict, pages: Pages) -> dict[int, dict]:
-    chunks = row.get("chunks")
-    if chunks is None and row["status"] == "timeout":
-        return {}
+def _ranked(chunks: list[dict], pages: Pages) -> dict[int, dict]:
     if not isinstance(chunks, list):
         raise ValueError("검색 결과 기록이 없습니다.")
     ranked = {}
@@ -95,6 +92,13 @@ def _chunks(row: dict, pages: Pages) -> dict[int, dict]:
                 or not _matches_original(chunk, pages)):
             raise ValueError(f"청크 순위와 원문 범위를 확인하세요. {chunk['chunk_id']}")
         ranked[rank] = chunk
+    return ranked
+
+
+def _chunks(row: dict, pages: Pages) -> dict[int, dict]:
+    if row.get("chunks") is None and row["status"] == "timeout":
+        return {}
+    ranked = _ranked(row.get("chunks"), pages)
     if row["status"] == "timeout" or (not ranked and not row.get("messages")):
         return ranked
 
@@ -207,25 +211,29 @@ def resolve_locations(question: dict, pages: Pages) -> dict[str, list[Positions]
     return locations
 
 
+def _recall(chunks: list[dict], locations: dict) -> dict:
+    retrieved = _union(chunks)
+    found = [
+        eid for eid, alternatives in locations.items()
+        if any(pos <= retrieved for pos in alternatives)
+    ]
+    return {"status": "completed", "score": 100 * len(found) / len(locations), "covered_ids": found}
+
+
 def calculate(question: dict, row: dict, verdict: str | None, pages: Pages) -> dict:
-    """한 문항의 두 지표를 독립적으로 계산한다. 제외 및 미확정 점수는 null이다."""
+    """제외 및 미확정 점수는 null이다."""
     start = perf_counter_ns()
     if row["status"] not in {"completed", "timeout"}:
         raise ValueError("응답 수집이 끝나지 않았습니다.")
     locations = resolve_locations(question, pages)
     if not locations:
-        quality = recall = {"status": "skipped", "reason": "no_evidence", "score": None}
+        quality = recall = context = {"status": "skipped", "reason": "no_evidence", "score": None}
     else:
         chunks = _chunks(row, pages)
-        retrieved = _union([chunks[i] for i in sorted(chunks)[:TOP_K]])
-        found = [
-            eid for eid, alternatives in locations.items()
-            if any(pos <= retrieved for pos in alternatives)
-        ]
-        recall = {
-            "status": "completed", "score": 100 * len(found) / len(locations),
-            "covered_ids": found,
-        }
+        vector = _ranked(row["vector_chunks"], pages) if "vector_chunks" in row else chunks
+        recall = _recall([vector[i] for i in sorted(vector)[:TOP_K]], locations)
+        # 실제 전달된 문맥만 사용한다. 빈 자리를 벡터 검색 6~8위로 채우지 않는다.
+        context = _recall(list(chunks.values()), locations)
         if row["status"] == "timeout" or verdict in {"critical_error", "non_critical_error"}:
             quality = {"status": "skipped", "reason": "incorrect_answer", "score": None}
         elif verdict is None:
@@ -237,6 +245,6 @@ def calculate(question: dict, row: dict, verdict: str | None, pages: Pages) -> d
     return {
         "status": "pending" if quality["status"] == "pending" else recall["status"],
         "required_ids": list(locations),
-        "evidence_quality": quality, "recall_at_5": recall,
+        "evidence_quality": quality, "recall_at_5": recall, "context_recall": context,
         "elapsed_ms": (perf_counter_ns() - start) / 1_000_000,
     }

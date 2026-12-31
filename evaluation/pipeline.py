@@ -6,9 +6,10 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from evaluation import judge, metrics, report, runner
+from evaluation import aggregate, judge, metrics, report, runner
 from evaluation import oracle as oracle_context
 from evaluation.judges import refusal
+from app.references import POLICY
 
 
 def _next_step(response: dict, record: dict, *, oracle: bool = False) -> str | None:
@@ -32,7 +33,10 @@ def run(
     name: str, *, resume: bool = False, limit: int | None = None, dry_run: bool = False,
     golden_set: Path = runner.GOLDEN_SET, results_dir: Path = runner.RESULTS,
     index_dir: Path = runner.INDEX_DIR, oracle: bool = False, regrade_from: str | None = None,
+    link_references: bool = False,
 ) -> dict:
+    if link_references and (oracle or regrade_from):
+        raise ValueError("참조 조항 연결은 검색을 실행하는 실험에서만 사용할 수 있습니다.")
     if not re.fullmatch(r"[\w-]+", name):
         raise ValueError("실험명을 확인하세요.")
     if limit is not None and limit < 1:
@@ -42,6 +46,10 @@ def run(
         raise ValueError("재채점 재개 시 새 실험명과 --resume만 사용하세요.")
     if resume:
         config, questions, responses, records = judge.load_run(name, golden_set, results_dir)
+        if not config.get("regrade_from") and config["settings"].get("reference_linking") != (
+            POLICY if link_references else None
+        ):
+            raise ValueError("기존 실험과 --link-references 옵션이 일치하지 않습니다.")
         if config.get("regrade_from"):
             oracle = config["settings"].get("context_mode") == "oracle"
         elif (config["settings"].get("context_mode") == "oracle") != oracle:
@@ -123,12 +131,13 @@ def run(
         ("정답 조건", judge.run_correctness),
     ]
     if not oracle:
-        stages.append(("근거 품질과 Recall@5", judge.run_metrics))
+        stages.append(("근거 품질, Recall@5, Context Recall", judge.run_metrics))
     total = len(stages) + 2
     if count:
         print(f"[1/{total}] 답변 수집 {count}문항", flush=True)
         responses = runner.run(
-            name, resume=resume, limit=count, index_dir=index_dir, oracle_contexts=contexts, **options,
+            name, resume=resume, limit=count, index_dir=index_dir, oracle_contexts=contexts,
+            link_references=link_references, **options,
         )
 
     # 일시적인 API 오류로 답변 수집이 끝나지 않은 문항은 다음 실행으로 넘긴다.
@@ -144,15 +153,102 @@ def run(
     return result
 
 
+def _limit_reached(result: dict, limit: int | None) -> bool:
+    return limit is not None and all(
+        issue.endswith((".missing", ".pending"))
+        for issues in result["incomplete"].values() for issue in issues
+    )
+
+
+def run_three(
+    name: str, *, resume: bool = False, limit: int | None = None, dry_run: bool = False,
+    golden_set: Path = runner.GOLDEN_SET, results_dir: Path = runner.RESULTS,
+    index_dir: Path = runner.INDEX_DIR, oracle: bool = False,
+    link_references: bool = False,
+) -> dict | None:
+    """각 회차를 독립 실행하고 세 회차가 모두 끝난 뒤에만 집계한다."""
+    if not re.fullmatch(r"[\w-]+", name):
+        raise ValueError("실험명을 확인하세요.")
+    if limit is not None and limit < 1:
+        raise ValueError("실행할 문항 수는 1 이상이어야 합니다.")
+    names = [name, f"{name}_2", f"{name}_3"]
+    existing = [n for n in names if (results_dir / n).exists()]
+    if existing and not resume:
+        raise FileExistsError(f"이미 있는 실험입니다. {', '.join(existing)}. 새 이름이나 --resume을 사용하세요.")
+    if resume and name not in existing:
+        raise FileNotFoundError(f"재개할 첫 회차가 없습니다. {name}")
+
+    # 앞 회차를 유료로 실행하기 전에 뒤 회차의 충돌과 설정 변경을 확인한다.
+    saved = {}
+    complete = set()
+    for n in existing:
+        config, questions, responses, records = judge.load_run(n, golden_set, results_dir)
+        if config.get("regrade_from"):
+            raise ValueError(f"{n}은 재채점본입니다. 독립 실행 세 회차가 필요합니다.")
+        if (config["settings"].get("context_mode") == "oracle") != oracle:
+            raise ValueError(f"{n}과 --oracle 옵션이 일치하지 않습니다.")
+        if config["settings"].get("reference_linking") != (POLICY if link_references else None):
+            raise ValueError(f"{n}과 --link-references 옵션이 일치하지 않습니다.")
+        saved[n] = config
+        if not report.build_report(config, questions, responses, records)["incomplete"]:
+            complete.add(n)
+    if saved and len(complete) < 3 and not dry_run:
+        pages = metrics.load_pages()
+        contexts = oracle_context.build_contexts(questions, pages) if oracle else None
+        settings = runner._settings(golden_set, index_dir, runner.TIMEOUT_S, oracle_contexts=contexts,
+                                    link_references=link_references)
+        for n, config in saved.items():
+            if config["settings"] != settings:
+                raise ValueError(f"{n}의 인덱스 또는 실행 설정이 달라졌습니다. 새 실험명을 사용하세요.")
+            for stage, module in judge.PRIMARY_STAGES.items():
+                judge.stage_settings(stage, module.PROMPT_PATH.read_text(encoding="utf-8"), config, questions)
+            if not oracle:
+                judge.metric_settings(config, pages)
+
+    for i, n in enumerate(names, 1):
+        print(f"\n[{i}/3회차] {n}", flush=True)
+        if n in complete:
+            # 마지막 채점 직후 중단됐다면 미완료 상태로 남은 리포트만 갱신한다.
+            path = results_dir / n / "report.json"
+            previous = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+            if not dry_run and previous.get("status") != "completed":
+                report.run(n, golden_set=golden_set, results_dir=results_dir)
+            print("이미 완료된 회차입니다.")
+            continue
+        result = run(n, resume=n in saved, limit=limit, dry_run=dry_run, oracle=oracle,
+                     index_dir=index_dir, golden_set=golden_set, results_dir=results_dir,
+                     link_references=link_references)
+        if dry_run:
+            continue
+        if not result["incomplete"]:
+            complete.add(n)
+        elif not _limit_reached(result, limit):
+            raise RuntimeError(f"{n}의 report.json에서 미완료 문항을 확인한 뒤 --resume으로 재개하세요.")
+    if dry_run:
+        print("세 회차 완료 후 문항별 다수결과 보조 지표를 집계합니다.")
+        return None
+    if len(complete) < 3:
+        print("지정한 분량을 마쳤습니다. --repeat 3 --resume으로 나머지 문항을 실행하세요.")
+        return None
+    result = aggregate.run(names, golden_set=golden_set, results_dir=results_dir)
+    print("\n[3회 종합 결과]")
+    aggregate.print_summary(result)
+    print("저장 위치", results_dir / name / "aggregate.json")
+    return result
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="답변 수집, 채점, 지표 계산과 리포트 생성을 실행합니다.")
     parser.add_argument("--run", help="results 아래의 실험명 (Oracle 기본값 oracle_context)")
+    parser.add_argument("--repeat", type=int, choices=(1, 3), default=1,
+                        help="3이면 같은 설정으로 세 번 실행하고 자동 집계 (기본 1)")
     parser.add_argument("--regrade-from", help="기존 실험의 답변과 검색 결과를 새 실험명으로 재채점")
     parser.add_argument("--oracle", action="store_true", help="검색 대신 골든 셋의 원문만 생성기에 전달")
+    parser.add_argument("--link-references", action="store_true", help="상위 검색 결과의 참조 조항을 자동 연결")
     parser.add_argument("--index-dir", type=Path, default=runner.INDEX_DIR,
                         help="평가에 사용할 인덱스 폴더")
     parser.add_argument("--resume", action="store_true", help="기존 실험의 미완료 작업만 재개")
-    parser.add_argument("--limit", type=int, help="이번 실행에서 처리할 최대 문항 수")
+    parser.add_argument("--limit", type=int, help="이번 실행에서 회차별로 처리할 최대 문항 수")
     parser.add_argument("--dry-run", action="store_true", help="실행할 문항과 시작 단계만 출력")
     args = parser.parse_args()
     try:
@@ -160,19 +256,23 @@ def main() -> None:
             parser.error("--regrade-from에는 새 --run 이름이 필요하며 Oracle 여부는 자동으로 확인합니다.")
         if not args.run and not args.oracle:
             parser.error("일반 실험에는 --run이 필요합니다.")
+        if args.repeat == 3:
+            if args.regrade_from:
+                parser.error("--repeat 3은 독립 실행이므로 --regrade-from과 함께 쓸 수 없습니다.")
+            run_three(args.run or "oracle_context", oracle=args.oracle, index_dir=args.index_dir,
+                      resume=args.resume, limit=args.limit, dry_run=args.dry_run,
+                      link_references=args.link_references)
+            return
         result = run(args.run or "oracle_context", oracle=args.oracle, index_dir=args.index_dir,
                      resume=args.resume, limit=args.limit, dry_run=args.dry_run,
-                     regrade_from=args.regrade_from)
+                     regrade_from=args.regrade_from, link_references=args.link_references)
     except KeyboardInterrupt:
         raise SystemExit("실행을 중단했습니다. --resume으로 재개할 수 있습니다.") from None
     except (OSError, ValueError, RuntimeError, EOFError, KeyError, TypeError) as exc:
         raise SystemExit(str(exc) or "평가 실행이 중단됐습니다.") from None
     if args.dry_run or not result["incomplete"]:
         return
-    if args.limit and all(
-        issue.endswith((".missing", ".pending"))
-        for issues in result["incomplete"].values() for issue in issues
-    ):
+    if _limit_reached(result, args.limit):
         print("지정한 분량을 마쳤습니다. --resume으로 나머지 문항을 실행하세요.")
         return
     raise SystemExit("report.json의 incomplete에서 실행 오류와 검수 대기 문항을 확인하세요.")

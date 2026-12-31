@@ -16,7 +16,7 @@ def _question(qid: str, attempts: list[dict]) -> dict:
     if verdict is None:
         raise ValueError(f"{qid}의 판정을 확인하세요.")
     scores = {}
-    for key in report.WEIGHTS:
+    for key in report.METRICS:
         if key == "evidence_quality" and verdict != "correct":
             continue
         # 단일 리포트에 이미 지표별 대상 회차만 남아 있다.
@@ -77,10 +77,42 @@ def run(
         },
         "questions": items,
     }
+    attempts = [item for run in runs.values() for item in run.values()]
+    aggregate["diagnostics"]["context_usage"] = report.context_usage(attempts)
+    if "reference_linking" in config["settings"]:
+        aggregate["diagnostics"]["reference_linking"] = report.reference_summary(attempts)
     if not dry_run:
         content = json.dumps(aggregate, ensure_ascii=False, indent=2, allow_nan=False)
         runner._write(results_dir / names[0] / "aggregate.json", content + "\n")
     return aggregate
+
+
+def print_summary(result: dict) -> None:
+    summary, diag = result["summary"], result["diagnostics"]
+    print(f"전체 {summary['total']}문항, 정답 {summary['correct']}건, "
+          f"치명적 오답 {summary['critical_error']}건, 비치명적 오답 {summary['non_critical_error']}건")
+    if summary["secondary_score"] is not None:
+        print(f"2차 종합 점수 {summary['secondary_score']:.2f}점")
+        for key, label in [("recall_at_5", "Recall@5"), ("context_recall", "Context Recall")]:
+            print(f"{label} {summary['metrics'][key]['mean']:.2f}점")
+    for key, label in [("context_chunks", "평균 전달 청크 수"), ("generation_input_tokens", "평균 생성 입력 토큰 수")]:
+        stat = diag["context_usage"][key]
+        if stat["count"]:
+            print(f"{label} {stat['mean']:.2f} ({stat['count']}건)")
+    for key, label in [
+        ("critical_error_rate", "전체 시도 중 치명적 오답"),
+        ("any_critical_rate", "치명적 오답이 한 번 이상 발생한 문항"),
+        ("unanimity_rate", "세 판정이 모두 일치한 문항"),
+    ]:
+        rate = diag[key]
+        print(f"{label} {rate['numerator']}/{rate['denominator']} ({rate['percent']:.2f}%)")
+    print("치명적 오답 발생 문항", ", ".join(diag["any_critical_ids"]) or "없음")
+    print("판정 불일치 문항", ", ".join(diag["disagreement_ids"]) or "없음")
+    if (link := diag.get("reference_linking")) and link["paired_count"]:
+        print(f"참조 연결 {link['linked_count']}회, 동일 검색 {link['paired_count']}회 "
+              f"Recall@5 {link['before']:.2f} → Context Recall {link['after']:.2f}")
+        print("상승 문항", ", ".join(link["improved_ids"]) or "없음")
+        print("하락 문항", ", ".join(link["degraded_ids"]) or "없음")
 
 
 def main() -> None:
@@ -92,20 +124,7 @@ def main() -> None:
         result = run(args.runs, dry_run=args.dry_run)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise SystemExit(str(exc)) from None
-    summary, diag = result["summary"], result["diagnostics"]
-    print(f"전체 {summary['total']}문항, 정답 {summary['correct']}건, "
-          f"치명적 오답 {summary['critical_error']}건, 비치명적 오답 {summary['non_critical_error']}건")
-    if summary["secondary_score"] is not None:
-        print(f"2차 종합 점수 {summary['secondary_score']:.2f}점")
-    for key, label in [
-        ("critical_error_rate", "전체 시도 중 치명적 오답"),
-        ("any_critical_rate", "치명적 오답이 한 번 이상 발생한 문항"),
-        ("unanimity_rate", "세 판정이 모두 일치한 문항"),
-    ]:
-        rate = diag[key]
-        print(f"{label} {rate['numerator']}/{rate['denominator']} ({rate['percent']:.2f}%)")
-    print("치명적 오답 발생 문항", ", ".join(diag["any_critical_ids"]) or "없음")
-    print("판정 불일치 문항", ", ".join(diag["disagreement_ids"]) or "없음")
+    print_summary(result)
     if not args.dry_run:
         print("저장 위치", runner.RESULTS / args.runs[0] / "aggregate.json")
 

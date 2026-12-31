@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from unittest.mock import patch
 
+from app.chunker import chunk_pages
 from app.vector_store import save_index
 from evaluation import judge, metrics, pipeline, runner
 
@@ -63,6 +64,7 @@ class StubAPI(BaseHTTPRequestHandler):
             payload = {
                 "id": "test", "object": "chat.completion", "created": 1,
                 "model": request["model"],
+                "usage": {"prompt_tokens": 30, "completion_tokens": 10, "total_tokens": 40},
                 "choices": [{
                     "index": 0, "finish_reason": "stop",
                     "message": {"role": "assistant", "content": json.dumps(answer)},
@@ -319,7 +321,7 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(done["status"], "completed")
         self.assertEqual(done["summary"]["correct"], 30)
         self.assertNotIn("readability", done["settings"]["judge_models"])
-        self.assertEqual(done["settings"]["weights"], {"evidence_quality": 0.5, "recall_at_5": 0.5})
+        self.assertEqual(done["settings"]["weights"], {"evidence_quality": 0.5, "context_recall": 0.5})
         self.assertEqual(done["summary"]["metrics"]["recall_at_5"]["count"], 28)
         self.assertEqual(len(self.server.requests), 120)
         self.assertEqual(json.loads((self.output / "report.json").read_text(encoding="utf-8")), done)
@@ -378,6 +380,100 @@ class RunnerTest(unittest.TestCase):
             execute.return_value = {"incomplete": {"Q01": ["correctness.needs_review"]}}
             with self.assertRaises(SystemExit):
                 pipeline.main()
+
+    def test_reference_pipeline_keeps_five_and_measures_same_query_before_and_after(self):
+        options = self.prepare_pipeline()
+        pages = metrics.load_pages()
+        chunks = chunk_pages([
+            {"source": source, "page": page, "text": text}
+            for (source, page), text in pages.items() if source == "national_rd_innovation_act.pdf"
+        ])
+        # 고정된 임베딩 동점 순서로 제40조를 상위 5개에, 제39조를 6위에 배치한다.
+        selected = [next(c for c in chunks if c.get("article") == f"제{n}조" and not c.get("supplement"))
+                    for n in [40, 1, 4, 5, 6, 39]]
+        save_index([{**c, "embedding": [1, 0]} for c in selected], self.index)
+        question = next(q for q in json.loads(runner.GOLDEN_SET.read_text(encoding="utf-8")) if q["id"] == "Q25")
+        self.golden.write_text(json.dumps([question]), encoding="utf-8")
+        options["golden_set"] = self.golden
+        result = pipeline.run_three("trial", link_references=True, **options)
+        row = self.responses()[0]
+        self.assertEqual(row["vector_chunks"][-1]["article"], "제6조")
+        self.assertEqual(row["chunks"][-1]["article"], "제39조")
+        self.assertEqual(row["chunks"][-1]["reference"]["vector_rank"], 6)
+        docs = json.loads(row["messages"][1]["content"])["documents"]
+        self.assertEqual(row["chunks"][:5], row["vector_chunks"])
+        self.assertEqual(len(docs), 6)
+        self.assertEqual(docs[-1]["text"], selected[-1]["text"])
+        self.assertIn("reference_linking", row["timings_ms"]["retrieval"])
+        diag = result["diagnostics"]["reference_linking"]
+        self.assertEqual((diag["linked_count"], diag["paired_count"]), (3, 3))
+        self.assertEqual((diag["before"], diag["after"]), (50, 100))
+        self.assertEqual(diag["improved_ids"], ["Q25"])
+        scores = result["summary"]["metrics"]
+        self.assertEqual(scores["recall_at_5"]["mean"], 50)
+        self.assertEqual(scores["context_recall"]["mean"], 100)
+        self.assertEqual(result["summary"]["secondary_score"], (scores["evidence_quality"]["mean"] + 100) / 2)
+        usage = result["diagnostics"]["context_usage"]
+        self.assertEqual(usage["context_chunks"], {"count": 3, "mean": 6})
+        self.assertEqual(usage["generation_input_tokens"], {"count": 3, "mean": 30})
+        self.assertEqual(len(self.server.requests), 12)
+        with self.assertRaisesRegex(ValueError, "link-references"):
+            pipeline.run_three("trial", resume=True, **options)
+
+    def test_repeat_cli_preview_and_name_collision(self):
+        argv = ["evaluation.pipeline", "--run", "trial", "--repeat", "3", "--dry-run"]
+        with patch("sys.argv", argv), patch("evaluation.pipeline.run_three") as execute:
+            pipeline.main()
+            execute.assert_called_once_with(
+                "trial", oracle=False, index_dir=runner.INDEX_DIR, resume=False, limit=None, dry_run=True,
+                link_references=False,
+            )
+        options = self.prepare_pipeline()
+        pipeline.run_three("trial", dry_run=True, **options)
+        self.assertFalse(self.results.exists())
+        (self.results / "trial_3").mkdir(parents=True)
+        with self.assertRaises(FileExistsError):
+            pipeline.run_three("trial", **options)
+        with self.assertRaises(FileNotFoundError):
+            pipeline.run_three("trial", resume=True, **options)
+        self.assertFalse(self.server.requests)
+
+    def test_repeat_resume_after_second_run_error_and_aggregate(self):
+        options = self.prepare_pipeline()
+        self.golden.write_text(json.dumps([
+            json.loads(runner.GOLDEN_SET.read_text(encoding="utf-8"))[0]
+        ]), encoding="utf-8")
+        options["golden_set"] = self.golden
+        # 1회차 완료 후 2회차의 정답 조건 채점만 실패한다.
+        self.server.statuses = [200] * 7 + [503] * 3
+        with self.assertRaisesRegex(RuntimeError, "trial_2"):
+            pipeline.run_three("trial", **options)
+        self.assertEqual(len(self.server.requests), 10)
+        self.assertFalse((self.results / "trial_3").exists())
+        path = self.output / "aggregate.json"
+        self.assertFalse(path.exists())
+        with patch.dict(os.environ, {"LLM_MODEL": "other"}), self.assertRaises(ValueError):
+            pipeline.run_three("trial", resume=True, **options)
+        self.assertEqual(len(self.server.requests), 10)
+        result = pipeline.run_three("trial", resume=True, **options)
+        self.assertEqual(result["runs"], ["trial", "trial_2", "trial_3"])
+        self.assertEqual(result["diagnostics"]["unanimity_rate"]["percent"], 100)
+        self.assertEqual(result["summary"]["correct"], 1)
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), result)
+        stale_report = self.output / "report.json"
+        stale_report.write_text('{"status":"incomplete"}', encoding="utf-8")
+        self.assertEqual(pipeline.run_three("trial", resume=True, **options), result)
+        self.assertEqual(json.loads(stale_report.read_text(encoding="utf-8"))["status"], "completed")
+        self.assertEqual(len(self.server.requests), 15)
+        self.assertEqual(sum(r["model"] == "mock-llm" for r in self.server.requests), 3)
+
+    def test_repeat_limits_each_run_and_defers_aggregation(self):
+        options = self.prepare_pipeline()
+        self.assertIsNone(pipeline.run_three("trial", limit=1, **options))
+        self.assertEqual(len(self.server.requests), 12)
+        for name in ("trial", "trial_2", "trial_3"):
+            self.assertTrue((self.results / name / "report.json").is_file())
+        self.assertFalse((self.output / "aggregate.json").exists())
 
     def test_pipeline_timeout_and_review_do_not_trigger_paid_retries(self):
         self.assertEqual(pipeline._next_step({"status": "timeout"}, {}), "faithfulness")

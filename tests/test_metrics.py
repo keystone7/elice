@@ -84,6 +84,7 @@ class MetricsTest(unittest.TestCase):
         row["chunks"].reverse()
         result = metrics.calculate(q, row, "correct", pages)
         self.assertEqual(result["recall_at_5"]["score"], 0)
+        self.assertEqual(result["context_recall"]["score"], 100)
         self.assertEqual(result["evidence_quality"]["score"], 100)
         row["messages"][0]["content"] = build_prompt("질문", [])
         with self.assertRaises(ValueError):
@@ -92,7 +93,18 @@ class MetricsTest(unittest.TestCase):
         q = {"evidence": [entry("E", [span("a")])]}
         result = metrics.calculate(q, row, "correct", pages)
         self.assertEqual(result["recall_at_5"]["score"], 0)
+        self.assertEqual(result["context_recall"]["score"], 0)
         self.assertEqual(result["evidence_quality"]["score"], 0)
+
+    def test_eighth_chunk_can_complete_evidence_with_first_five(self):
+        pages = {("a.pdf", 1): "abcdefgh"}
+        row = response(pages, [("a.pdf", 1, i, i + 1) for i in range(8)], [1, 8])
+        row["vector_chunks"] = row["chunks"][:5]
+        question = {"evidence": [entry("E", [span("a"), span("h")])]}
+        result = metrics.calculate(question, row, "correct", pages)
+        self.assertEqual(result["recall_at_5"]["covered_ids"], [])
+        self.assertEqual(result["context_recall"]["covered_ids"], ["E"])
+        self.assertEqual(result["evidence_quality"]["score"], 100)
 
     def test_exclusions_timeout_and_incomplete_verdict(self):
         pages = {("a.pdf", 1): "abc"}
@@ -108,9 +120,11 @@ class MetricsTest(unittest.TestCase):
             timeout = {"status": "timeout", "chunks": chunks}
             result = metrics.calculate(q, timeout, None, pages)
             self.assertEqual(result["recall_at_5"]["score"], score)
+            self.assertEqual(result["context_recall"]["score"], score)
             self.assertEqual(result["evidence_quality"]["status"], "skipped")
         excluded = metrics.calculate({"evidence": []}, row, "correct", pages)
         self.assertIsNone(excluded["recall_at_5"]["score"])
+        self.assertIsNone(excluded["context_recall"]["score"])
         self.assertIsNone(excluded["evidence_quality"]["score"])
 
     def test_inconsistent_trace_rejected(self):

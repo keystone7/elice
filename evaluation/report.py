@@ -11,7 +11,8 @@ from evaluation import judge, runner
 from evaluation.client import _total_usage
 
 
-WEIGHTS = {"evidence_quality": 0.5, "recall_at_5": 0.5}
+WEIGHTS = {"evidence_quality": 0.5, "context_recall": 0.5}
+METRICS = (*WEIGHTS, "recall_at_5")
 VERDICTS = ("correct", "critical_error", "non_critical_error")
 
 
@@ -55,7 +56,12 @@ def _item(q: dict, response: dict, record: dict, *, diagnostic: bool = False) ->
     if not diagnostic and q["evidence"] and response.get("status") in runner.FINISHED:
         if verdict == "correct":
             targets["evidence_quality"] = metrics.get("evidence_quality", {})
-        targets["recall_at_5"] = metrics.get("recall_at_5", {})
+        # 초기 리포트는 최종 5개 점수만, 교체 실험은 최초 검색 점수를 별도로 저장했다.
+        previous = metrics.get("recall_at_5", {})
+        targets["recall_at_5"] = metrics.get("vector_recall_at_5", previous)
+        targets["context_recall"] = metrics.get("context_recall", {})
+        if "context_recall" not in metrics and len(response.get("chunks") or []) <= 5:
+            targets["context_recall"] = previous
 
     scores = {}
     for name, step in targets.items():
@@ -71,11 +77,45 @@ def _item(q: dict, response: dict, record: dict, *, diagnostic: bool = False) ->
     if causes & {"unsupported_claim", "false_claim"}:
         # 2단계에서 거짓 주장을 발견한 경우도 환각률 분모에 포함한다.
         has_claim = True
+    details = {}
+    if "vector_chunks" in response:
+        details["reference_count"] = sum("reference" in c for c in response["chunks"])
+    if response.get("messages") and response.get("chunks") is not None:
+        details["context_chunks"] = len(response["chunks"])
+    for call in response.get("api_calls", []):
+        if call.get("stage") == "llm_call" and call.get("usage"):
+            details["generation_input_tokens"] = call["usage"].get("input_tokens")
     return {
         "id": q["id"], "question_type": q["question_type"],
         "difficulty": q["metadata"]["difficulty"], "expected_behavior": q["expected_behavior"],
         "verdict": verdict, "causes": sorted(causes), "scores": scores, "issues": issues,
         "has_factual_claim": has_claim,
+        **details,
+    }
+
+
+def context_usage(items: list[dict]) -> dict:
+    """토큰 사용량 미수신과 생성 전 시간 초과를 평균의 0값으로 처리하지 않는다."""
+    usage = {}
+    for key in ("context_chunks", "generation_input_tokens"):
+        values = [i[key] for i in items if i.get(key) is not None]
+        usage[key] = {"count": len(values), "mean": fmean(values) if values else None}
+    return usage
+
+
+def reference_summary(items: list[dict]) -> dict:
+    """같은 검색의 연결 전후 점수가 모두 있는 시도만 비교한다."""
+    pairs = [i for i in items if "reference_count" in i
+             and {"context_recall", "recall_at_5"} <= i["scores"].keys()]
+    changes = [(i["id"], i["scores"]["context_recall"] - i["scores"]["recall_at_5"]) for i in pairs]
+    return {
+        "linked_count": sum(i.get("reference_count", 0) > 0 for i in items),
+        "added_chunks": sum(i.get("reference_count", 0) for i in items),
+        "paired_count": len(pairs),
+        "before": fmean(i["scores"]["recall_at_5"] for i in pairs) if pairs else None,
+        "after": fmean(i["scores"]["context_recall"] for i in pairs) if pairs else None,
+        "improved_ids": sorted({qid for qid, delta in changes if delta > 0}),
+        "degraded_ids": sorted({qid for qid, delta in changes if delta < 0}),
     }
 
 
@@ -83,7 +123,7 @@ def _summary(items: list[dict], *, overall: bool = False, diagnostic: bool = Fal
     counts = Counter(item["verdict"] for item in items)
     complete = not any(item["issues"] for item in items)
     metrics = {}
-    for key in (() if diagnostic else WEIGHTS):
+    for key in (() if diagnostic else METRICS):
         values = [item["scores"][key] for item in items if key in item["scores"]]
         # 0건을 0점으로 환산하는 규칙은 전체 골든 셋의 평가가 끝난 경우에만 적용한다.
         mean = fmean(values) if values else (0 if overall and complete else None)
@@ -244,8 +284,12 @@ def build_report(config: dict, questions: dict, responses: dict, records: dict) 
         **_resources(responses, records),
         "questions": items,
     }
+    result["diagnostics"]["context_usage"] = context_usage(items)
     if "regrade_from" in config:
         result["regrade_from"] = config["regrade_from"]
+    if "reference_linking" in config["settings"]:
+        result["settings"]["reference_linking"] = config["settings"]["reference_linking"]
+        result["diagnostics"]["reference_linking"] = reference_summary(items)
     if diagnostic:
         result["settings"].update(context_mode="oracle", weights=None)
         result["oracle"] = {
