@@ -29,20 +29,26 @@ def _positions(source: str, page: int, start: int, end: int) -> Positions:
     return {(source, page, i) for i in range(start, end)}
 
 
+def locate_span(source: str, span: dict, pages: Pages) -> tuple[int, int]:
+    """지표 계산과 검수 화면에서 동일한 원문 범위를 사용한다."""
+    page, text = span["page"], span["text"]
+    if not text or (source, page) not in pages:
+        raise ValueError(f"근거 원문 또는 페이지를 확인하세요. {source} p.{page}")
+    # 겹쳐서 등장하는 문구도 시작 위치 순으로 센다.
+    starts = [m.start() for m in re.finditer(f"(?={re.escape(text)})", pages[source, page])]
+    occurrence = span.get("occurrence", 1)
+    if (type(occurrence) is not int or not 1 <= occurrence <= len(starts)
+            or ("occurrence" not in span and len(starts) != 1)):
+        raise ValueError(f"근거 원문과 occurrence를 확인하세요. {source} p.{page}")
+    start = starts[occurrence - 1]
+    return start, start + len(text)
+
+
 def _location(source: str, spans: list[dict], pages: Pages) -> Positions:
     location = set()
     for span in spans:
-        page, text = span["page"], span["text"]
-        if not text or (source, page) not in pages:
-            raise ValueError(f"근거 원문 또는 페이지를 확인하세요. {source} p.{page}")
-        # 겹쳐서 등장하는 문구도 시작 위치 순으로 센다.
-        starts = [m.start() for m in re.finditer(f"(?={re.escape(text)})", pages[source, page])]
-        occurrence = span.get("occurrence", 1)
-        if (type(occurrence) is not int or not 1 <= occurrence <= len(starts)
-                or ("occurrence" not in span and len(starts) != 1)):
-            raise ValueError(f"근거 원문과 occurrence를 확인하세요. {source} p.{page}")
-        start = starts[occurrence - 1]
-        location.update(_positions(source, page, start, start + len(text)))
+        start, end = locate_span(source, span, pages)
+        location.update(_positions(source, span["page"], start, end))
     if not location:
         raise ValueError("근거 위치에 spans가 필요합니다.")
     return location

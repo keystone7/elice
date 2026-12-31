@@ -143,6 +143,51 @@ python -m evaluation.report --run baseline
 
 미완료 문항이 있으면 중간 리포트를 저장하고 종료 코드 1을 반환한다. `incomplete`에서 문항별로 남은 작업을 확인하고 해당 단계 실행 후 리포트를 다시 생성한다. 이때까지 `summary.secondary_score`와 `ranking_key`는 `null`이다. [집계 규칙](docs/evaluation.md#실험-리포트)을 참고한다.
 
+## 평가 모델 신뢰성 검증
+
+[검증 도구](evaluation/reliability.py)는 최초 1차 채점이 끝난 실험의 질문·생성 입력·답변을 고정한다. 임베딩과 답변 생성을 다시 실행하지 않는다. 아래 예시는 수정된 골든 셋으로 평가한 `baseline_v2`를 사용한다. 다른 실험에서는 `--run`과 근거 제거 계획을 해당 기록에 맞춘다.
+
+### 1. 판정 일관성
+
+```powershell
+# 최초 채점과 입력이 같은지 검사하고 추가 채점 건수만 확인
+python -m evaluation.reliability consistency --run baseline_v2 --dry-run
+
+# 2회차와 3회차를 순차 실행 (채점 API 비용 발생)
+python -m evaluation.reliability consistency --run baseline_v2
+```
+
+기존 1회차에 이어 충실성과 정답 조건을 두 번 더 채점한다. 충실성 실패는 치명적 오답으로 확정하고 해당 회차의 정답 조건은 생략한다. 시간 초과 문항은 세 회차 모두 비치명적 오답으로 처리한다. `baseline_v2`에서는 시간 초과 2건을 제외한 28문항을 두 번씩 처리한다. 재시도를 제외하면 최대 112회 호출한다.
+
+세 번의 최종 판정이 모두 같은 문항의 비율을 전체와 시간 초과 제외로 나눠 보고한다. 이 실험은 평가 모델별로 한 번만 수행한다.
+
+### 2. 충실성 프롬프트 검증
+
+```powershell
+# 질문, 답변과 실제 전달 청크를 출력한다. [[ ]]로 표시된 원문이 제거 대상이다.
+python -m evaluation.reliability ablation --run baseline_v2 --preview
+
+# 5문항을 검토한 뒤 충실성만 다시 채점 (채점 API 비용 발생)
+python -m evaluation.reliability ablation --run baseline_v2
+```
+
+[기본 계획](data/evaluation/ablation_plan.json)은 Q01, Q02, Q09, Q10, Q20을 후보로 제시한다. 작성자가 최초 판정과 무관하게 원래 청크가 답변의 모든 사실을 뒷받침하는지, 표시된 부분을 빼면 핵심 주장의 근거가 다른 곳에도 남지 않는지 확인한다. 다른 계획은 `--plan 경로.json`으로 지정할 수 있다.
+
+계획은 서로 다른 5문항을 담은 JSON 배열이다. 각 항목의 `id`는 문항 번호, `fact_id`는 골든 셋의 필수 사실 번호, `claim`은 실제 답변에서 그대로 발췌한 핵심 주장이다. 도구가 해당 사실에 연결된 모든 근거의 대체 위치와 겹친 청크를 원문 좌표로 찾아 해당 범위만 제거한다. 추가로 지울 단서가 있으면 `extra_text`에 실제 원문 문자열을 배열로 넣는다. 등록 근거 하나가 여러 사실을 지지하면 다른 주장에도 영향을 줄 수 있으므로 결과의 `unsupported_claims`를 함께 검토한다.
+
+최초 충실성 통과 후 근거 제거 시 실패한 경우만 성공으로 센다. 제거한 입력에는 골든 셋이나 실험 계획을 추가하지 않는다. 충실성 프롬프트를 바꿀 때만 같은 방식으로 재검증한다. 변경한 지침으로 채점한 기준 실행이 필요하다.
+
+### 재개와 결과 확인
+
+두 실험 모두 `--dry-run`으로 비용과 저장 없이 계획을 확인하고, `--limit 1`로 한 회차의 한 문항만 먼저 실행할 수 있다. 실제 호출 전 최초 평가와 모델, 주소, 프롬프트 및 채점 설정을 대조한다. 각 채점 단계가 끝날 때마다 저장하며, 중단되면 같은 명령에 `--resume`을 추가한다. 완료된 단계는 재사용하고 실패한 단계만 다시 시도한다. 검수 대기 상태는 자동 재시도하지 않는다.
+
+```powershell
+python -m evaluation.reliability consistency --run baseline_v2 --resume
+python -m evaluation.reliability ablation --run baseline_v2 --resume
+```
+
+결과는 `results/<실험명>/reliability/consistency/`와 `results/<실험명>/reliability/ablation/`에 각각 저장한다. `experiment.json`에는 기준 기록의 해시와 설정, `*.jsonl`에는 추가 채점의 입력과 응답, `report.json`에는 성공률과 문항별 판정·사유, 미완료 목록, 추가 사용량이 담긴다. 미완료 문항이 있으면 전체 비율은 `null`이다. 원래 성적과 사람의 검수 기록은 변경하지 않는다.
+
 ## 테스트
 
 외부 API를 호출하지 않고 실행기와 채점 클라이언트, 데이터 검증 테스트를 실행할 수 있다.

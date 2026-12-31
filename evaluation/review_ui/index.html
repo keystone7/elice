@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>골든 셋 검수</title>
+  <link rel="stylesheet" href="/static/review.css">
+  <script src="/static/review.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg aria-hidden="true" viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 4h10l4 4v5M5 4v16h7M14 4v5h5M8 9h3M8 13h4M14 17l2.5 2.5L21 15"/>
+      </svg>
+      <h1>골든 셋 검수</h1>
+    </div>
+    <div class="progress"><span id="count"></span><progress id="bar" value="0" max="30"></progress></div>
+    <button id="export" title="지금까지 저장한 검수 기록을 JSON으로 다운로드">기록 내보내기 ↓</button>
+  </header>
+  <div id="loading" role="status">문항과 원문을 불러오는 중…</div>
+  <main hidden>
+    <aside>
+      <div class="filters">
+        <input id="find" type="search" aria-label="문항 검색" placeholder="번호·질문 검색">
+        <select id="filter" aria-label="검수 상태 필터">
+          <option value="all">전체 문항</option><option value="open">검수 남음</option>
+          <option value="pending">미검수</option><option value="hold">보류</option>
+          <option value="revise">수정 필요</option><option value="keep">유지</option>
+        </select>
+      </div>
+      <nav id="list" aria-label="문항 목록"></nav>
+    </aside>
+    <div class="workspace">
+      <div class="qhead">
+        <button id="menu" aria-expanded="false">목록</button>
+        <strong id="qid"></strong><div id="meta"></div>
+        <div class="arrows">
+          <button id="prev" title="이전 문항 (Alt + ←)" aria-label="이전 문항">←</button>
+          <button id="next" title="다음 문항 (Alt + →)" aria-label="다음 문항">→</button>
+        </div>
+      </div>
+      <div class="columns">
+        <article id="question"></article>
+        <section class="source">
+          <div class="tabs">
+            <button id="evidenceTab">등록 근거</button>
+            <button id="searchTab">문서 검색</button>
+          </div>
+          <div id="sources"></div>
+        </section>
+      </div>
+      <footer>
+        <div class="review-controls">
+          <div id="decisions" role="group" aria-label="검수 결정">
+            <button data-choice="keep">유지</button>
+            <button data-choice="revise">수정 필요</button>
+            <button data-choice="hold">보류</button>
+            <button data-choice="pending" class="subtle">미검수</button>
+          </div>
+          <span id="saving" role="status" aria-live="polite"></span>
+          <button id="retry" hidden>저장 재시도</button>
+        </div>
+        <div class="note-line">
+          <textarea id="note" aria-label="검수 이유 또는 수정 제안" maxlength="10000" rows="2" placeholder="판단 이유나 수정할 내용을 기록하세요. 유지·수정 필요는 이유가 있어야 완료로 집계돼요."></textarea>
+          <button class="primary" id="advance" title="Ctrl + Enter">저장 후 다음 →</button>
+        </div>
+        <div id="reasons" aria-label="메모에 문구 추가">
+          <button>원문과 일치</button><button>질문 모호</button><button>조건 누락</button><button>근거 불충분</button><button>답안 수정</button>
+        </div>
+      </footer>
+    </div>
+  </main>
+</body>
+</html>
