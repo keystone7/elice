@@ -259,6 +259,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="저장된 답변으로 평가 모델의 신뢰성을 검증합니다.")
     parser.add_argument("experiment", choices=["consistency", "ablation"])
     parser.add_argument("--run", required=True, dest="name", help="최초 채점이 완료된 실험명")
+    parser.add_argument("--golden-set", type=Path, default=runner.GOLDEN_SET, help="실행 당시의 골든 셋")
     parser.add_argument("--plan", type=Path, help="근거 제거 대상 5건을 지정한 JSON")
     parser.add_argument("--preview", action="store_true", help="유료 호출 없이 원문에 제거 범위 표시")
     parser.add_argument("--dry-run", action="store_true", help="API 호출과 저장 없이 실행 계획 확인")

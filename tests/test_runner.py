@@ -11,7 +11,8 @@ from unittest.mock import patch
 
 from app.chunker import chunk_pages
 from app.vector_store import save_index
-from evaluation import judge, metrics, pipeline, runner
+from evaluation import compare, judge, metrics, pipeline, runner
+from tests.mock_chat import chat_events
 
 
 def mock_grade(request):
@@ -61,18 +62,13 @@ class StubAPI(BaseHTTPRequestHandler):
                 answer = mock_grade(request)
             else:
                 answer = {"answerable": True, "answer": "테스트 답변", "citation_ids": [1]}
-            payload = {
-                "id": "test", "object": "chat.completion", "created": 1,
-                "model": request["model"],
-                "usage": {"prompt_tokens": 30, "completion_tokens": 10, "total_tokens": 40},
-                "choices": [{
-                    "index": 0, "finish_reason": "stop",
-                    "message": {"role": "assistant", "content": json.dumps(answer)},
-                }],
-            }
-        body = json.dumps(payload).encode()
+            payload = chat_events(json.dumps(answer), {
+                "prompt_tokens": 30, "completion_tokens": 10, "total_tokens": 40,
+            })
+        streaming = isinstance(payload, bytes)
+        body = payload if streaming else json.dumps(payload).encode()
         self.send_response(status)
-        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Type", "text/event-stream" if streaming else "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("retry-after-ms", "1")
         self.end_headers()
@@ -135,7 +131,9 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(settings["timeout_s"], 10)
         self.assertEqual(original["messages"][0], {"role": "system", "content": settings["system_prompt"]})
         options = settings["generation_options"]
-        self.assertEqual(options, {"reasoning_effort": "medium"})
+        self.assertEqual(options, {"reasoning_effort": "medium", "stream": True,
+                                   "max_completion_tokens": 8192, "stream_options": {"include_usage": True}})
+        self.assertEqual({k: self.server.requests[1][k] for k in options}, options)
         self.assertEqual(self.server.requests[1]["reasoning_effort"], "medium")
         self.assertNotIn("temperature", self.server.requests[1])
         with self.assertRaises(FileExistsError):
@@ -420,14 +418,110 @@ class RunnerTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "link-references"):
             pipeline.run_three("trial", resume=True, **options)
 
+    def test_bm25_pipeline_uses_only_metadata_and_resumes_with_same_method(self):
+        options = self.prepare_pipeline()
+        pages = metrics.load_pages()
+        chunks = chunk_pages([{"source": src, "page": page, "text": text}
+                              for (src, page), text in pages.items()])
+        metadata = self.index / "bm25"
+        metadata.mkdir()
+        (metadata / "metadata.json").write_text(json.dumps(chunks), encoding="utf-8")
+        question = next(q for q in json.loads(runner.GOLDEN_SET.read_text(encoding="utf-8")) if q["id"] == "Q21")
+        self.golden.write_text(json.dumps([question]), encoding="utf-8")
+        options.update(index_dir=metadata, golden_set=self.golden, link_references=True)
+        with patch.dict(os.environ, {"EMBEDDING_BASE_URL": "", "EMBEDDING_MODEL": ""}):
+            result = pipeline.run_three("trial", retriever="bm25", **options)
+            self.assertEqual(result, pipeline.run_three("trial", retriever="bm25", resume=True, **options))
+        row = self.responses()[0]
+        self.assertEqual(row["initial_chunks"], row["chunks"][:5])
+        self.assertEqual([call["stage"] for call in row["api_calls"]], ["llm_call"])
+        self.assertIsNotNone(row["timings_ms"]["retrieval"]["bm25_search"])
+        self.assertIsNone(row["timings_ms"]["retrieval"]["query_embedding"])
+        self.assertIsNotNone(row["timings_ms"]["total"])
+        self.assertEqual(len(self.server.requests), 9)
+        settings = json.loads((self.output / "run_config.json").read_text(encoding="utf-8"))["settings"]
+        self.assertEqual(settings["retriever"], "bm25")
+        self.assertEqual(settings["bm25"]["k1"], 1.5)
+        self.assertNotIn("embeddings_sha256", settings["index"])
+        diag = result["diagnostics"]["reference_linking"]
+        self.assertEqual((diag["before"], diag["after"]), (50, 100))
+        with self.assertRaisesRegex(ValueError, "retriever"):
+            pipeline.run_three("trial", resume=True, **options)
+        with self.assertRaisesRegex(ValueError, "retriever"):
+            pipeline.run("trial", resume=True, **options)
+
+    def test_bm25_cannot_run_with_oracle_or_regrading(self):
+        with self.assertRaisesRegex(ValueError, "retriever"):
+            pipeline.run_three("trial", oracle=True, retriever="bm25", dry_run=True)
+        with self.assertRaisesRegex(ValueError, "retriever"):
+            pipeline.run("trial", regrade_from="previous", retriever="bm25", dry_run=True)
+
+    def test_compare_preflight_five_configurations_and_resume(self):
+        self.prepare_pipeline()
+        url = os.environ["JUDGE_BASE_URL"]
+        self.enterContext(patch.dict(os.environ, {
+            "JUDGE_CROSS_CHECK": "majority", "SONNET_MODEL": "mock-sonnet", "HELIUM_MODEL": "mock-helium",
+            "SONNET_BASE_URL": url, "HELIUM_BASE_URL": url,
+        }))
+        question = json.loads(runner.GOLDEN_SET.read_text(encoding="utf-8"))[2]
+        self.golden.write_text(json.dumps([question]), encoding="utf-8")
+        pages = metrics.load_pages()
+        documents = [{"source": s, "page": p, "text": t} for (s, p), t in sorted(pages.items())]
+        for strategy, folder in [("fixed", self.index), ("hierarchical", self.index / "deduplicated_ws")]:
+            chunks = chunk_pages(documents, strategy=strategy)
+            save_index([{**c, "embedding": [1, 0]} for c in chunks], folder)
+        opts = dict(golden_set=self.golden, results_dir=self.results, index_dir=self.index)
+        self.assertIsNone(compare.run(dry_run=True, **opts))
+        with self.assertRaises(FileNotFoundError):
+            compare.run(resume=True, **opts)
+        self.assertFalse(self.server.requests)
+        self.assertFalse(self.results.exists())
+
+        # 모의 서버만 사용해 첫 구성의 1회차가 저장된 상태에서 전체 실행을 재개한다.
+        pipeline.run("baseline", **opts)
+        with self.assertRaises(FileExistsError):
+            compare.run(**opts)
+        result = compare.run(resume=True, **opts)
+        self.assertEqual(len(result["experiments"]), 5)
+        self.assertEqual(len(list(self.results.glob("*/report.json"))), 15)
+        self.assertEqual(len(list(self.results.glob("*/aggregate.json"))), 5)
+        self.assertEqual(json.loads((self.results / "comparison.json").read_text(encoding="utf-8")), result)
+        self.assertEqual(list(result["experiments"]), [
+            "baseline", "hierarchical", "hierarchical_refs", "bm25_refs", "hybrid_refs",
+        ])
+        reports = {name: json.loads((self.results / name / "report.json").read_text(encoding="utf-8"))
+                   for name in result["experiments"]}
+        for name, report in reports.items():
+            self.assertEqual("reference_linking" in report["settings"], name.endswith("_refs"))
+        settings = reports["hybrid_refs"]["settings"]
+        self.assertEqual(settings["retriever"], "hybrid")
+        self.assertEqual(settings["fusion"]["k"], 60)
+        self.assertEqual(settings["embedding_model"], "mock-embedding")
+        self.assertEqual(settings["bm25"]["k1"], 1.5)
+        row = json.loads((self.results / "hybrid_refs" / "responses.jsonl").read_text(encoding="utf-8"))
+        self.assertEqual(row["initial_chunks"], row["chunks"][:5])
+        self.assertTrue(all("fusion" in chunk for chunk in row["chunks"]))
+        self.assertIn("rrf", row["timings_ms"]["retrieval"])
+        self.assertEqual(sum("input" in req for req in self.server.requests), 12)
+        self.assertEqual(len(self.server.requests), 12 + 15 * 3)
+        self.assertEqual(compare.run(resume=True, **opts), result)
+        self.assertEqual(len(self.server.requests), 12 + 15 * 3)
+        with patch.dict(os.environ, {"JUDGE_MODEL": "changed"}), self.assertRaises(ValueError):
+            compare.run(resume=True, **opts)
+
     def test_repeat_cli_preview_and_name_collision(self):
         argv = ["evaluation.pipeline", "--run", "trial", "--repeat", "3", "--dry-run"]
         with patch("sys.argv", argv), patch("evaluation.pipeline.run_three") as execute:
             pipeline.main()
             execute.assert_called_once_with(
                 "trial", oracle=False, index_dir=runner.INDEX_DIR, resume=False, limit=None, dry_run=True,
-                link_references=False,
+                link_references=False, retriever="vector", golden_set=runner.GOLDEN_SET,
             )
+        with patch("sys.argv", argv + ["--golden-set", str(self.golden)]), patch(
+            "evaluation.pipeline.run_three"
+        ) as execute:
+            pipeline.main()
+            self.assertEqual(execute.call_args.kwargs["golden_set"], self.golden)
         options = self.prepare_pipeline()
         pipeline.run_three("trial", dry_run=True, **options)
         self.assertFalse(self.results.exists())

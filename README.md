@@ -8,11 +8,44 @@
 - [Part B 재현성 점검과 Part C 비교 기준](docs/evaluation.md#8-재현성-점검과-비교-기준)
 - [Part C 사전 실험 및 해석 방법](docs/oracle_context.md)
 
+## Part C 다섯 방식 재실험
+
+저장소 루트에서 가상환경을 활성화하고 아래 [답변 수집](#골든-셋-답변-수집)과 [채점](#1단계-검색-근거-충실성-평가) 환경 변수를 설정한다. 두 인덱스가 준비되어 있으면 다음 한 줄로 다섯 방식을 순서대로 실행한다.
+
+```powershell
+python -m evaluation.compare
+```
+
+[실행기](evaluation/compare.py)는 [골든 셋 v3](docs/golden_set.md)의 30문항을 각 방식에서 3회씩 독립적으로 검색·생성·채점한다. 총 450건이고 한 건에 여러 유료 API 호출이 발생할 수 있다. 이전 답변과 판정은 재사용하지 않는다. 생성은 Luna, 채점은 Terra와 필요시 Sonnet·Helium을 사용한다. 추론 강도는 모두 `medium`, 출력 한도는 8,192토큰, 검색부터 답변까지의 제한 시간은 10초다.
+
+| 실행명 | 청킹 | 최초 5개 검색 | 참조 조항 추가 |
+|---|---|---|---|
+| `baseline` | 고정 500자, 중첩 100자 | 벡터 | 없음 |
+| `hierarchical` | 계층형 | 벡터 | 없음 |
+| `hierarchical_refs` | 계층형 | 벡터 | 최대 3개 |
+| `bm25_refs` | 계층형 | BM25 | 최대 3개 |
+| `hybrid_refs` | 계층형 | 벡터 + BM25 (RRF) | 최대 3개 |
+
+네 계층형 구성은 공백 차이까지 고려해 중복을 제거한 같은 595개 청크를 사용한다. 참조는 최초 5개에서 한 단계만 따라간다. 기존 베이스라인의 고정 길이 청크 281개에도 같은 생성 지침과 채점 규칙을 적용한다.
+
+- **사전 점검**은 `python -m evaluation.compare --dry-run`으로 한다. 외부 호출이나 파일 저장 없이 원문 위치, 인덱스, 설정과 결과 경로를 확인한다.
+- **중단 후 재개**는 `python -m evaluation.compare --resume`으로 한다. 완료된 단계는 건너뛰고 남은 회차와 방식까지 진행한다. 이미 저장된 결과와 실행 설정이 다르면 중단한다.
+- **결과**는 `results/part_c_final/` 안에 실행명, 실행명`_2`, 실행명`_3`으로 나눠 저장한다. 각 첫 폴더의 `aggregate.json`에 문항별 3회 판정을, 전체 완료 후 `comparison.json`에 순위와 방식별 진단 지표를 기록한다. 치명적 오답이 적고, 정답이 많고, 2차 점수가 높은 순으로 비교한다.
+
+새 환경에서는 `pip install -r requirements.txt`로 의존성을 설치하고 아래 두 인덱스 중 없는 것만 생성한다. 임베딩 비용이 발생한다. 비교용으로 `data/index/`에 고정 길이 인덱스를 유지한다. 옵션 없이 `python -m app.ingest`를 실행하면 이 경로에 계층형 인덱스가 저장되므로 주의한다.
+
+```powershell
+python -m app.ingest --strategy fixed
+python -m app.ingest --strategy hierarchical --index-dir data/index/deduplicated_ws
+```
+
 ## 저장된 평가 결과
 
-API 호출 없이 `baseline_v2`의 [평가 리포트](results/baseline_v2/report.json), [판정 일관성](results/baseline_v2/reliability/consistency/report.json), [근거 제거 실험](results/baseline_v2/reliability/ablation/report.json)을 확인할 수 있다. 의존성을 설치한 뒤 `python -m evaluation.report --run baseline_v2 --dry-run`을 실행하면 저장된 기록으로 Part C 점수를 다시 계산해 출력한다.
+[골든 셋 v3의 다섯 방식 비교 결과](results/part_c_final/v3/comparison.json)와 [방식별 문항 판정](results/part_c_final/v3/)을 저장했다. 하이브리드 검색은 다수결에서 30문항 중 21개를 맞혔고 개별 실행에서는 90건 중 57건을 맞혔다. [판정 일치율이 낮아진 이유와 다수결의 한계](docs/evaluation.md#하이브리드-검색의-정답-수와-판정-일치율)를 함께 확인할 수 있다.
 
-Part C에서는 [가독성을 제외한 이유](docs/evaluation.md#3-가독성을-제외한-이유)에 따라 2차 종합 점수에 근거 품질과 Context Recall을 각각 50% 반영한다. 최초 벡터 검색의 Recall@5는 진단용으로 기록한다. 참조 확장 전에는 두 검색 지표가 같다. `baseline_v2`의 최초 리포트는 60.58점이고, 현재 기준으로 다시 집계한 비교 점수는 **50.72점**이다.
+API 호출 없이 `baseline_v2`의 [평가 리포트](results/baseline_v2/report.json), [판정 일관성](results/baseline_v2/reliability/consistency/report.json), [근거 제거 실험](results/baseline_v2/reliability/ablation/report.json)을 확인할 수 있다. 의존성을 설치한 뒤 `python -m evaluation.report --run baseline_v2 --golden-set data/evaluation/golden_set_v2.json --dry-run`을 실행하면 저장된 기록으로 Part C 점수를 다시 계산해 출력한다.
+
+Part C에서는 [가독성을 제외한 이유](docs/evaluation.md#3-가독성을-제외한-이유)에 따라 2차 종합 점수에 근거 품질과 Context Recall을 각각 50% 반영한다. 최초 검색의 Recall@5는 진단용으로 기록한다. 참조 확장 전에는 두 검색 지표가 같다. `baseline_v2`의 최초 리포트는 60.58점이고, 골든 셋 v2에서 가중치만 바꿔 다시 집계한 점수는 **50.72점**이다. 다섯 방식의 비교에는 v3로 새로 실행한 `baseline`을 사용한다.
 
 Git에는 `results/baseline_v2/`와 Part C 최종 비교용 `results/part_c_final/`만 포함한다. 최초 실행 결과와 중간 실험은 로컬에 보존한다.
 
@@ -24,7 +57,7 @@ Git에는 `results/baseline_v2/`와 Part C 최종 비교용 `results/part_c_fina
 
 ### 3회 반복과 자동 집계
 
-Part C의 다음 비교 기준은 [실험 4의 참조 조항 자동 연결](#part-c-실험-4--참조-조항-자동-연결)이다. [실험 2-2의 인덱스](#실험-2-2-공백과-개행-차이를-무시한-중복-제거)를 준비하고 새 실험명으로 실행한다.
+한 방식만 실행하는 예시로 [실험 4의 참조 조항 자동 연결](#part-c-실험-4--참조-조항-자동-연결)을 사용한다. [실험 2-2의 인덱스](#실험-2-2-공백과-개행-차이를-무시한-중복-제거)를 준비하고 새 실험명으로 실행한다.
 
 ```powershell
 python -m evaluation.pipeline --run experiment_01 --index-dir data/index/deduplicated_ws --link-references --repeat 3
@@ -55,18 +88,18 @@ python -m evaluation.pipeline --run baseline --resume
 
 ## 저장된 답변을 새 기준으로 재채점하기
 
-[고정 거절문 규칙](docs/llm_judge.md#고정-거절문-판정)을 적용하고 채점 요청의 `reasoning_effort`를 Terra와 Sonnet에는 `medium`, Helium에는 `low`로 지정한다. 치명적 판정은 [단계별 교차 검증](docs/llm_judge.md#치명적-오답-교차-검증)을 거친다. 정답 조건에서 유효한 세 표가 모두 다르면 중앙값인 비치명적 오답을 채택한다. 아래 [채점 설정](#1단계-검색-근거-충실성-평가)을 준비하고, 기존 실험 두 건을 같은 기준으로 비교하려면 각 결과를 새 실험명에 저장한다. 응답 수집을 마친 실험에만 사용할 수 있다.
+[고정 거절문 규칙](docs/llm_judge.md#고정-거절문-판정)을 적용하고 Terra, Sonnet, Helium의 추론 강도를 모두 `medium`으로 지정한다. [스트리밍과 출력 한도](docs/llm_judge.md#스트리밍과-출력-한도)는 생성과 채점에 공통으로 적용한다. 치명적 판정은 [단계별 교차 검증](docs/llm_judge.md#치명적-오답-교차-검증)을 거친다. 정답 조건에서 유효한 세 표가 모두 다르면 중앙값인 비치명적 오답을 채택한다. 아래 [채점 설정](#1단계-검색-근거-충실성-평가)을 준비하고, 기존 실험 두 건을 같은 기준으로 비교하려면 각 결과를 새 실험명에 저장한다. 응답 수집을 마친 실험에만 사용할 수 있다.
 
 ```powershell
 # 실행 계획 확인 (API 호출과 저장 없음)
-python -m evaluation.pipeline --run baseline_medium --regrade-from baseline_v2 --dry-run
+python -m evaluation.pipeline --run baseline_medium --regrade-from baseline_v2 --golden-set data/evaluation/golden_set_v2.json --dry-run
 
 # 검색·생성을 반복하지 않고 기존 답변 채점 (채점 모델 호출 비용 발생)
-python -m evaluation.pipeline --run baseline_medium --regrade-from baseline_v2
-python -m evaluation.pipeline --run hierarchical_medium --regrade-from hierarchical
+python -m evaluation.pipeline --run baseline_medium --regrade-from baseline_v2 --golden-set data/evaluation/golden_set_v2.json
+python -m evaluation.pipeline --run hierarchical_medium --regrade-from hierarchical --golden-set data/evaluation/golden_set_v2.json
 ```
 
-재개는 `python -m evaluation.pipeline --run baseline_medium --resume`처럼 새 실험명으로 실행한다. 이전 규칙으로 채점한 실험은 새 이름과 `--regrade-from`으로 다시 채점한다. `--regrade-from`은 원본 응답과 생성 설정을 복사하고 이전 판정은 가져오지 않는다. 리포트에는 원래 답변 수집 당시의 사용량도 포함되므로 새로 발생한 호출은 `api_usage.by_stage`에서 채점 단계만 확인한다. `evaluation.report`의 재집계는 저장된 판정을 그대로 사용한다.
+재개는 `python -m evaluation.pipeline --run baseline_medium --golden-set data/evaluation/golden_set_v2.json --resume`처럼 새 실험명으로 실행한다. 이전 규칙으로 채점한 실험은 새 이름과 `--regrade-from`으로 다시 채점한다. `--regrade-from`은 원본 응답과 생성 설정을 복사하고 이전 판정은 가져오지 않는다. 리포트에는 원래 답변 수집 당시의 사용량도 포함되므로 새로 발생한 호출은 `api_usage.by_stage`에서 채점 단계만 확인한다. `evaluation.report`의 재집계는 저장된 판정을 그대로 사용한다.
 
 ## Part C 실험 1 — 법령 구조에 따른 계층형 청킹
 
@@ -242,7 +275,47 @@ python -m evaluation.pipeline --run reference_linking --index-dir data/index/ded
 
 필수 근거가 있는 28문항에서 BM25 단독 Recall@5는 **87.20점**이었다. 벡터 검색(74.29점)이 놓친 Q02·Q11·Q14에서 각각 50점, 100점, 75점을 얻었지만 Q13과 Q28은 100점에서 각각 75점과 66.67점으로 떨어졌다. 같은 참조 연결을 적용한 BM25의 Context Recall은 88.99점이었다. 이 점수는 같은 골든 셋에서 탐색한 결과로, 답변 생성과 채점은 수행하지 않았다.
 
-다음 후보는 두 검색의 순위를 결합하는 RRF(Reciprocal Rank Fusion)다. 각 청크가 두 검색에서 받은 순위에 따라 점수를 합산해 상위 5개를 고른다. 참조 추가 한도는 3개로 유지한다. 벡터 단독, BM25 단독, 결합 방식의 근거 확보와 손실을 먼저 비교하고, 이후 3회 생성·채점으로 치명적 오답과 정답 수를 확인한다.
+## Part C 실험 5 — BM25 단독 검색
+
+실험 4의 벡터 검색을 [BM25](app/bm25.py)로 바꾼다. 위 예비 실험과 동일한 토큰화와 가중치를 사용한다. 최초 5개가 직접 참조한 조항을 최대 3개까지 추가하고, 10초 제한은 유지한다. 치명적 오답 수와 정답 수를 우선 비교한다.
+
+첫 실행 `bm25`는 Q30의 Sonnet 교차 검증에서 출력이 세 번 잘려 중단됐다. [출력 한도와 Helium 추론 강도](docs/llm_judge.md#스트리밍과-출력-한도)를 변경한 후에는 기존 기록을 보존하고 `bm25_8k`로 새로 시작한다. 검색 방식의 효과를 분리해 비교하려면 실험 4도 새 설정으로 실행한다.
+
+`data/index/deduplicated_ws/metadata.json`이 있으면 기존 청크를 그대로 사용한다. BM25는 시작할 때 청크별 토큰 가중치를 메모리에 한 번 계산한다. 문서 벡터 파일과 임베딩 API 설정은 필요 없다. 일치하는 토큰이 있는 청크가 5개보다 적으면 그만큼만 고른다. 한 글자짜리 단어만 있는 질문은 검색 토큰이 없어 고정 거절문을 반환한다. 검색 점수가 0인 청크도 명시적인 참조 대상이면 추가할 수 있다.
+
+```powershell
+# 검색 결과만 확인 (API 호출 없음)
+python -m app.retriever "외부 전문기술 활용비의 사용 한도는?" --retriever bm25 --index-dir data/index/deduplicated_ws --link-references
+
+# 독립 실행 3회 및 자동 집계 (답변 생성과 채점 API 비용 발생)
+python -m evaluation.pipeline --run bm25_8k --retriever bm25 --index-dir data/index/deduplicated_ws --link-references --repeat 3
+
+# 같은 설정의 벡터 검색 대조군 (별도 유료 실행)
+python -m evaluation.pipeline --run reference_linking_8k --retriever vector --index-dir data/index/deduplicated_ws --link-references --repeat 3
+```
+
+실행 계획만 확인하려면 평가 명령에 `--dry-run`을 추가한다. 새 설정의 실험이 중단되면 같은 명령에 `--resume`을 추가해 재개한다. BM25 종합 결과는 `results/bm25_8k/aggregate.json`에 저장한다. 단건 답변은 `python -m app.rag "질문" --retriever bm25 --index-dir data/index/deduplicated_ws --link-references --trace`로 확인할 수 있다. 서버에서는 실험 4의 환경 변수에 `$env:RAG_RETRIEVER = "bm25"`를 추가한다. 검색 방식을 생략하면 기존 벡터 검색을 사용한다.
+
+## Part C 실험 6 — 하이브리드 검색과 참조 연결
+
+같은 계층형 청크 전체에서 벡터와 BM25 검색을 각각 수행한다. [RRF 구현](app/hybrid.py)은 `chunk_id`로 두 순위를 연결한다. 순위는 1부터 시작하며 두 검색에 같은 가중치를 적용한다.
+
+```text
+RRF 점수 = 1 / (60 + 벡터 순위) + 1 / (60 + BM25 순위)
+```
+
+BM25 점수가 0이면 두 번째 항을 제외한다. 따라서 일치하는 검색어가 전혀 없으면 벡터 순위가 유지된다. 동점은 인덱스에 저장된 순서를 따른다. 상수 60은 이번 비교에서 고정한 초기값이다. RRF는 검색기별 원점수의 차이를 반영하지 않으며, 두 검색기에 모두 등장한 청크가 우선될 수 있다.
+
+통합 순위 상위 5개를 먼저 고르고, 이들이 직접 참조하는 청크를 최대 3개 추가한다. Recall@5는 합친 순위의 상위 5개, Context Recall은 참조를 포함한 최종 입력을 대상으로 한다.
+
+다섯 방식 일괄 실행에 `hybrid_refs`가 포함된다. 개별 실행 시에는 기존 계층형 인덱스와 임베딩 API 설정을 사용한다.
+
+```powershell
+# 개별 실험 계획 확인
+python -m evaluation.pipeline --run hybrid_only --retriever hybrid --index-dir data/index/deduplicated_ws --link-references --repeat 3 --dry-run
+```
+
+서버에서는 `RAG_INDEX_DIR=data/index/deduplicated_ws`, `RAG_RETRIEVER=hybrid`, `LINK_REFERENCES=1`을 환경 변수로 설정한다.
 
 ## 필수 근거를 직접 제공하는 Oracle Context 실험
 
@@ -367,13 +440,13 @@ python -m evaluation.report --run baseline
 
 ## 평가 모델 신뢰성 검증
 
-[검증 도구](evaluation/reliability.py)는 최초 1차 채점이 끝난 실험의 질문·생성 입력·답변을 고정한다. 임베딩과 답변 생성을 다시 실행하지 않는다. 아래 미리 보기는 저장된 `baseline_v2`를 사용한다. 실제 검증 실행 예시의 `baseline`은 위에서 새로 평가한 실험이다. 실행 전에 실험명과 근거 제거 계획을 해당 기록에 맞춘다.
+[검증 도구](evaluation/reliability.py)는 최초 1차 채점이 끝난 실험의 질문·생성 입력·답변을 고정한다. 임베딩과 답변 생성을 다시 실행하지 않는다. 근거 제거 미리 보기는 저장된 `baseline_v2`를 사용한다. 이전 판정 일관성 실험은 현재 채점 프롬프트가 달라 저장된 리포트로 확인한다. 실제 검증 실행 예시의 `baseline`은 위에서 새로 평가한 실험이다. 실행 전에 실험명과 근거 제거 계획을 해당 기록에 맞춘다.
 
 ### 1. 판정 일관성
 
 ```powershell
 # 최초 채점과 입력이 같은지 검사하고 추가 채점 건수만 확인
-python -m evaluation.reliability consistency --run baseline_v2 --dry-run
+python -m evaluation.reliability consistency --run baseline --dry-run
 
 # 2회차와 3회차를 순차 실행 (채점 API 비용 발생)
 python -m evaluation.reliability consistency --run baseline
@@ -387,7 +460,7 @@ python -m evaluation.reliability consistency --run baseline
 
 ```powershell
 # 질문, 답변과 실제 전달 청크를 출력한다. [[ ]]로 표시된 원문이 제거 대상이다.
-python -m evaluation.reliability ablation --run baseline_v2 --preview
+python -m evaluation.reliability ablation --run baseline_v2 --golden-set data/evaluation/golden_set_v2.json --preview
 
 # 새 실험의 실제 답변에 맞춰 계획을 조정한 뒤 제거 범위 확인
 python -m evaluation.reliability ablation --run baseline --preview

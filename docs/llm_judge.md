@@ -87,13 +87,21 @@ responses.jsonl
 
 Sonnet 5.6에는 `reasoning_effort=medium`을 명시한다. 이전 실험에서는 [엘리스 모델 설명](https://elice.io/en/ax/model-library/f7215dce-00b2-4e6d-89aa-b143d0fe97be)의 기본값을 사용하도록 이 옵션을 생략했다.
 
-Helium에는 `reasoning_effort=low`를 명시한다. `baseline_high`의 Q19에서 기본 설정으로 두 번 연속 2,000토큰을 모두 추론에 사용해 채점 본문이 비었다. 같은 입력을 `low`로 시험하자 총 1,650토큰으로 검증을 통과한 JSON을 반환했다. 한 문항에서 출력이 완료된 사례로, 판정 정확도 개선은 별도 검증이 필요하다.
+Helium은 `baseline_high`의 Q19에서 기본 설정으로 두 번 연속 2,000토큰을 모두 추론에 사용해 채점 본문이 비었다. 같은 입력을 `low`로 시험하자 총 1,650토큰으로 검증을 통과한 JSON을 반환했다. 이후 실험 4와 최초 `bm25` 실행까지 `low`를 사용했고, 출력 한도를 늘린 실험부터 `medium`으로 변경했다.
+
+### 스트리밍과 출력 한도
+
+`bm25` 1회차의 Q30에서 Sonnet은 HTTP 200을 세 번 반환했지만 매번 정확히 2,000토큰에서 JSON이 끊겼다. 2027-01-01 엘리스 Chat Completions에 비스트리밍으로 8,192토큰을 요청하자 Luna·Terra·Sonnet·Helium 모두 HTTP 400이 발생했다. Sonnet의 오류 메시지에는 비스트리밍 응답 제한이 2,000토큰이라고 명시돼 있었다.
+
+네 모델 모두 `stream=true`, `stream_options.include_usage=true`, `max_completion_tokens=8192`, `reasoning_effort=medium`으로 짧은 JSON 응답과 토큰 사용량을 반환했다. 긴 출력과 실패 문항 Q19·Q30은 이 호환성 검사에서 재검증하지 않았다. 추론과 최종 본문에 쓸 수 있는 여유가 늘어도 출력이 길어지면 비용과 처리 시간이 늘 수 있다.
+
+[공통 수신 코드](../app/completion.py)가 스트림의 본문을 합치고 마지막 사용량 이벤트까지 읽는다. 종료 사유가 `stop`인 응답만 기존 스키마로 검증한다. 호출 기록에는 `finish_reason`과 사용량을 남기며, 채점 응답이 잘리면 기존 재시도 규칙을 적용한다. 외부 `/ask` 응답은 검증을 마친 JSON 한 건으로 유지한다.
 
 ### Terra 호출 설정
 
 엘리스의 GPT-6.1 Terra Chat Completions에 짧은 테스트 요청을 보냈다. `reasoning_effort=high`와 `temperature=0`을 동시에 지정하면 온도 관련 HTTP 400이 반환됐고, 온도를 생략하면 성공했다. 이후 `baseline_prompt`의 Q19 정답 조건 채점에서 Terra가 세 번 모두 출력 2,000토큰을 전부 추론에 사용해 본문을 반환하지 못했다. 이 문제를 줄이기 위해 Terra의 추론 강도를 `medium`으로 낮췄다. 온도는 계속 생략한다.
 
-생성 모델 설정은 유지한다. 새 채점 설정과 규칙 버전은 `run_config.json`의 `judges`에 기록한다. 기존 결과와 비교할 때는 양쪽의 저장된 답변을 동일한 설정으로 [재채점](../README.md#저장된-답변을-새-기준으로-재채점하기)한다.
+생성 설정은 `run_config.json`의 `settings.generation_options`에, 채점 설정과 규칙 버전은 `judges`에 기록한다. 채점 설정만 바뀌면 양쪽의 저장된 답변을 같은 설정으로 [재채점](../README.md#저장된-답변을-새-기준으로-재채점하기)할 수 있다. 생성 설정도 달라진 경우 검색 방식 간 비교에는 같은 설정으로 새로 생성한 답변을 사용한다.
 
 **시간 제한 10초**는 검색부터 답변 생성까지의 재시도와 대기 시간을 포함한다. 채점 시간은 별도로 기록한다. 정답 여부와 관계없이 필수 근거가 있는 문항은 Recall@5와 Context Recall을 계산한다. 시간 초과 전에 검색을 마쳤다면 확보한 청크를 사용하고, 검색을 마치지 못했다면 0점이다. 근거 품질은 필수 근거가 있는 정답만 대상으로 한다.
 

@@ -79,7 +79,7 @@ function renderQuestion(q) {
     const body = el("div"), refs = el("div", undefined, "wrap");
     for (const id of fact.evidence_ids) {
       const e = q.evidence.find(e => e.id === id);
-      refs.append(btn(id + "  " + e.article + " ↗", () => {
+      refs.append(btn(id + (e.required_for_recall === false ? " (검색 보조) " : "  ") + e.article + " ↗", () => {
         showEvidence(e);
         if (mobile()) document.querySelector(".source").scrollIntoView();
       }, "ref"));
@@ -142,7 +142,7 @@ function showEvidence(e = current.evidence[0], index = 0) {
   const panel = sourcePanel("evidenceTab");
   const tabs = el("div", undefined, "wrap");
   for (const entry of current.evidence) {
-    tabs.append(btn(entry.id + "  " + entry.article, () => showEvidence(entry), "", entry === e));
+    tabs.append(btn(entry.id + (entry.required_for_recall === false ? " (검색 보조) " : "  ") + entry.article, () => showEvidence(entry), "", entry === e));
   }
   const row = el("div", undefined, "row");
   row.append(el("strong", label(e.source)));

@@ -78,7 +78,7 @@ def _item(q: dict, response: dict, record: dict, *, diagnostic: bool = False) ->
         # 2단계에서 거짓 주장을 발견한 경우도 환각률 분모에 포함한다.
         has_claim = True
     details = {}
-    if "vector_chunks" in response:
+    if "initial_chunks" in response or "vector_chunks" in response:
         details["reference_count"] = sum("reference" in c for c in response["chunks"])
     if response.get("messages") and response.get("chunks") is not None:
         details["context_chunks"] = len(response["chunks"])
@@ -285,6 +285,11 @@ def build_report(config: dict, questions: dict, responses: dict, records: dict) 
         "questions": items,
     }
     result["diagnostics"]["context_usage"] = context_usage(items)
+    if "retriever" in config["settings"]:
+        result["settings"]["retriever"] = config["settings"]["retriever"]
+        result["settings"]["bm25"] = config["settings"]["bm25"]
+    if "fusion" in config["settings"]:
+        result["settings"]["fusion"] = config["settings"]["fusion"]
     if "regrade_from" in config:
         result["regrade_from"] = config["regrade_from"]
     if "reference_linking" in config["settings"]:
@@ -375,16 +380,18 @@ def print_summary(report: dict, path: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="저장된 실험의 성적과 사용량을 집계합니다.")
     parser.add_argument("--run", required=True, help="실험명")
+    parser.add_argument("--golden-set", type=Path, default=runner.GOLDEN_SET, help="실행 당시의 골든 셋")
+    parser.add_argument("--results-dir", type=Path, default=runner.RESULTS, help="실험 폴더가 있는 경로")
     parser.add_argument("--dry-run", action="store_true", help="파일을 쓰지 않고 리포트 전체 출력")
     args = parser.parse_args()
     try:
-        report = run(args.run, dry_run=args.dry_run)
+        report = run(args.run, golden_set=args.golden_set, results_dir=args.results_dir, dry_run=args.dry_run)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise SystemExit(str(exc)) from None
     if args.dry_run:
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return
-    print_summary(report, runner.RESULTS / args.run / "report.json")
+    print_summary(report, args.results_dir / args.run / "report.json")
     if report["incomplete"]:
         raise SystemExit(1)
 

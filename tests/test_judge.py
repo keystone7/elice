@@ -7,6 +7,7 @@ import httpx2
 from pydantic import ValidationError
 
 from evaluation.client import JudgeCall, JudgeRequestError, call_judge
+from tests.mock_chat import chat_response
 from evaluation.schemas import (
     CorrectnessResult,
     FaithfulnessResult,
@@ -147,17 +148,11 @@ class JudgeClientTest(unittest.TestCase):
                 })
             if isinstance(reply, Exception):
                 raise reply
-            return httpx2.Response(200, json={
-                "id": "stub", "object": "chat.completion", "created": 1,
-                "model": "mock-terra",
-                "choices": [{
-                    "index": 0, "finish_reason": "stop",
-                    "message": {"role": "assistant", "content": reply},
-                }],
-                "usage": {
-                    "prompt_tokens": 10, "completion_tokens": 7, "total_tokens": 17,
-                    "completion_tokens_details": {"reasoning_tokens": 3},
-                },
+            if isinstance(reply, httpx2.Response):
+                return reply
+            return chat_response(reply, {
+                "prompt_tokens": 10, "completion_tokens": 7, "total_tokens": 17,
+                "completion_tokens_details": {"reasoning_tokens": 3},
             })
 
         self.enterContext(patch.object(httpx2.HTTPTransport, "handle_request", offline_send))
@@ -190,6 +185,16 @@ class JudgeClientTest(unittest.TestCase):
         self.assertEqual(record.model, "mock-terra")
         self.assertNotIn("test-secret", record.model_dump_json())
         self.assertGreater(record.elapsed_ms, 0)
+
+    def test_truncated_stream_is_not_a_vote_even_if_json_is_valid(self):
+        complete = '{"has_factual_claim":true,"unsupported_claims":[]}'
+        self.replies = [chat_response(complete, finish_reason="length"),
+                        chat_response(complete, finish_reason=None), complete]
+        result = self.evaluate()
+        self.assertEqual(result.status, "completed")
+        self.assertEqual([c["finish_reason"] for c in result.api_calls], ["length", None, "stop"])
+        self.assertIn("length", result.api_calls[0]["error"]["reason"])
+        self.assertIsNotNone(result.api_calls[1]["error"])
 
     def test_transient_and_invalid_results_are_not_verdicts(self):
         self.replies = [
@@ -322,9 +327,11 @@ class JudgeClientTest(unittest.TestCase):
                 if len(ballot) == 3:
                     self.assertEqual(self.requests[-1]["model"], "helium")
                     self.assertEqual(self.requests[-1]["messages"], self.requests[-3]["messages"])
-                    self.assertEqual(self.requests[-1]["reasoning_effort"], "low")
-                    self.assertEqual(self.requests[-2]["reasoning_effort"], "medium")
-                    self.assertEqual(self.requests[-3]["reasoning_effort"], "medium")
+                    for request in self.requests[-3:]:
+                        self.assertEqual(request["reasoning_effort"], "medium")
+                        self.assertEqual(request["max_completion_tokens"], 8192)
+                        self.assertTrue(request["stream"])
+                        self.assertTrue(request["stream_options"]["include_usage"])
 
     def test_review_request_is_not_a_third_vote(self):
         self.enable_majority()

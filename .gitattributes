@@ -1,2 +1,2 @@
 # The saved evaluation checks the SHA-256 of the golden set's exact bytes.
-/data/evaluation/golden_set.json text eol=lf
+/data/evaluation/golden_set*.json text eol=lf

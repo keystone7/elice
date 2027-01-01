@@ -1,13 +1,43 @@
 import argparse
+import json
 from pathlib import Path
 from typing import Any
 
 from openai import APIError, APIStatusError
 
+from app.bm25 import BM25Index
 from app.embedder import embed_query
+from app.hybrid import HybridIndex
 from app.references import link_reference
 from app.tracing import Trace, measure
-from app.vector_store import Index, load_index, search
+from app.vector_store import INDEX_DIR, Index, load_index, search
+
+
+RETRIEVERS = ("vector", "bm25", "hybrid")
+SearchIndex = Index | BM25Index | HybridIndex
+
+
+def load_search_index(directory: str | Path = INDEX_DIR, retriever: str = "vector") -> SearchIndex:
+    if retriever == "vector":
+        return load_index(directory)
+    if retriever == "hybrid":
+        return HybridIndex(load_index(directory))
+    if retriever == "bm25":
+        path = Path(directory) / "metadata.json"
+        return BM25Index(json.loads(path.read_text(encoding="utf-8")))
+    raise ValueError(f"지원하지 않는 검색 방식입니다. {retriever}")
+
+
+def has_articles(index: SearchIndex) -> bool:
+    chunks = index.chunks if isinstance(index, (BM25Index, HybridIndex)) else index[1]
+    return any(c.get("article") for c in chunks)
+
+
+def rank_vector(query: str, index: Index, top_k: int, trace: Trace | None = None) -> list[dict]:
+    with measure(trace, "query_embedding", "retrieval"):
+        query_vector = embed_query(query, trace=trace)
+    with measure(trace, "vector_search", "retrieval"):
+        return search(query_vector, top_k=top_k, index=index)
 
 
 def ranked_chunk(rank: int, chunk: dict[str, Any]) -> dict[str, Any]:
@@ -29,11 +59,12 @@ def ranked_chunk(rank: int, chunk: dict[str, Any]) -> dict[str, Any]:
         "end": start + len(chunk["text"]) if start is not None else None,
         "text": chunk["text"],
         "score": chunk["score"],
+        **({"fusion": chunk["fusion"]} if "fusion" in chunk else {}),
     }
 
 
 def retrieve(
-    query: str, top_k: int = 5, index: Index | None = None, *, trace: Trace | None = None,
+    query: str, top_k: int = 5, index: SearchIndex | None = None, *, trace: Trace | None = None,
     link_references: bool = False,
 ) -> list[dict[str, Any]]:
     query = query.strip()
@@ -45,20 +76,32 @@ def retrieve(
     if index is None:
         with measure(trace, "index_load"):
             index = load_index()
-    if link_references and not any(c.get("article") for c in index[1]):
+    if link_references and not has_articles(index):
         raise ValueError("참조 조항 연결에는 조문 정보가 있는 계층형 인덱스가 필요합니다.")
 
     with measure(trace, "total", "retrieval"):
-        with measure(trace, "query_embedding", "retrieval"):
-            query_vector = embed_query(query, trace=trace)
-        with measure(trace, "vector_search", "retrieval"):
-            ranked = search(query_vector, top_k=len(index[1]) if link_references else top_k, index=index)
-        chunks = ranked
+        if isinstance(index, HybridIndex):
+            vector = rank_vector(query, index.vector, len(index.chunks), trace)
+            with measure(trace, "bm25_search", "retrieval"):
+                keyword = index.bm25.rank(query)
+            with measure(trace, "rrf", "retrieval"):
+                ranked = index.fuse(vector, keyword)
+            initial_key, rank_key = "initial_chunks", "retrieval_rank"
+        elif isinstance(index, BM25Index):
+            with measure(trace, "bm25_search", "retrieval"):
+                ranked = index.rank(query)
+                # 일치하는 단어가 없으면 임의의 청크로 채우지 않는다.
+                top_k = sum(c["score"] > 0 for c in ranked[:top_k])
+            initial_key, rank_key = "initial_chunks", "retrieval_rank"
+        else:
+            ranked = rank_vector(query, index, len(index[1]) if link_references else top_k, trace)
+            initial_key, rank_key = "vector_chunks", "vector_rank"
+        chunks = ranked[:top_k]
         if link_references:
             with measure(trace, "reference_linking", "retrieval"):
-                chunks = link_reference(ranked, top_k)
+                chunks = link_reference(ranked, top_k, rank_key=rank_key)
                 if trace is not None:
-                    trace["vector_chunks"] = [
+                    trace[initial_key] = [
                         ranked_chunk(i, c) for i, c in enumerate(ranked[:top_k], 1)
                     ]
         if trace is not None:
@@ -72,10 +115,11 @@ if __name__ == "__main__":
     parser.add_argument("--top-k", type=int, default=5, help="최대 검색 결과 수")
     parser.add_argument("--link-references", action="store_true", help="참조 조항 자동 연결")
     parser.add_argument("--index-dir", help="검색할 인덱스 폴더")
+    parser.add_argument("--retriever", choices=RETRIEVERS, default="vector")
     args = parser.parse_args()
 
     try:
-        index = load_index(args.index_dir) if args.index_dir else None
+        index = load_search_index(args.index_dir or INDEX_DIR, args.retriever)
         results = retrieve(args.query, top_k=args.top_k, index=index, link_references=args.link_references)
     except APIStatusError as exc:
         raise SystemExit(f"임베딩 API 요청 실패 (HTTP {exc.status_code})") from None
@@ -87,6 +131,6 @@ if __name__ == "__main__":
     for rank, result in enumerate(results, start=1):
         print(
             f"[{rank}] {result['source']} p.{result['page']} "
-            f"({result['chunk_id']}, 유사도 {result['score']:.4f})"
+            f"({result['chunk_id']}, 검색 점수 {result['score']:.4f})"
         )
         print(result["text"], end="\n\n")

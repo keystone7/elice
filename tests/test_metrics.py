@@ -33,6 +33,25 @@ def response(pages, ranges, cited):
 
 
 class MetricsTest(unittest.TestCase):
+    def test_supplementary_text_contributes_precision_but_is_not_required(self):
+        pages = {("a.pdf", 1): "ab01234567"}
+        q = {"evidence": [entry("E1", [span("a")]),
+                          {**entry("E2", [span("b")]), "required_for_recall": False}]}
+        row = response(pages, [("a.pdf", 1, 0, 1)], [1])
+        result = metrics.calculate(q, row, "correct", pages)
+        self.assertEqual(result["required_ids"], ["E1"])
+        self.assertEqual(result["context_recall"]["score"], 100)
+        self.assertEqual(result["evidence_quality"]["score"], 100)
+        row = response(pages, [("a.pdf", 1, 1, 2)], [1])
+        result = metrics.calculate(q, row, "correct", pages)
+        self.assertEqual(result["recall_at_5"]["score"], 0)
+        self.assertEqual(result["evidence_quality"]["score"], 0)
+        row = response(pages, [("a.pdf", 1, 0, 10)], [1])
+        self.assertEqual(metrics.calculate(q, row, "correct", pages)["evidence_quality"]["score"], 40)
+        q["evidence"][0]["required_for_recall"] = False
+        with self.assertRaises(ValueError):
+            metrics.resolve_locations(q, pages)
+
     def test_documented_example(self):
         text = "".join(chr(0xAC00 + i) for i in range(1400))
         pages = {("a.pdf", 1): text}

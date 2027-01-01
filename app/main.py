@@ -4,19 +4,23 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from openai import APIError, APITimeoutError
 
+from app.completion import IncompleteCompletion
 from app.rag import ask
 from app.schemas import AskRequest, AskResponse
-from app.vector_store import INDEX_DIR, load_index
+from app.retriever import has_articles, load_search_index
+from app.vector_store import INDEX_DIR
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.link_references = os.getenv("LINK_REFERENCES") == "1"
     try:
-        app.state.index = load_index(os.getenv("RAG_INDEX_DIR") or INDEX_DIR)
+        app.state.index = load_search_index(
+            os.getenv("RAG_INDEX_DIR") or INDEX_DIR, os.getenv("RAG_RETRIEVER", "vector")
+        )
     except FileNotFoundError as exc:
         raise RuntimeError("인덱스가 없습니다. 먼저 python -m app.ingest를 실행하세요.") from exc
-    if app.state.link_references and not any(c.get("article") for c in app.state.index[1]):
+    if app.state.link_references and not has_articles(app.state.index):
         raise RuntimeError("RAG_INDEX_DIR에 조문 정보가 있는 계층형 인덱스를 지정하세요.")
     yield
 
@@ -37,5 +41,7 @@ def ask_question(body: AskRequest, request: Request):
                    link_references=request.app.state.link_references)
     except APITimeoutError as exc:
         raise HTTPException(status_code=504, detail="모델 API 응답 시간이 초과됐습니다.") from exc
+    except IncompleteCompletion as exc:
+        raise HTTPException(status_code=502, detail="생성 모델의 응답이 완성되지 않았습니다.") from exc
     except APIError as exc:
         raise HTTPException(status_code=502, detail="모델 API 호출에 실패했습니다.") from exc

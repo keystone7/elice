@@ -1,0 +1,780 @@
+{
+  "runs": [
+    "hierarchical_refs_v3",
+    "hierarchical_refs_v3_2",
+    "hierarchical_refs_v3_3"
+  ],
+  "status": "completed",
+  "summary": {
+    "total": 30,
+    "correct": 17,
+    "critical_error": 0,
+    "non_critical_error": 13,
+    "unjudged": 0,
+    "accuracy_pct": 56.666666666666664,
+    "metrics": {
+      "evidence_quality": {
+        "count": 15,
+        "mean": 90.0842967431052
+      },
+      "context_recall": {
+        "count": 28,
+        "mean": 79.94047619047619
+      },
+      "recall_at_5": {
+        "count": 28,
+        "mean": 73.75
+      }
+    },
+    "secondary_score": 85.0123864667907
+  },
+  "ranking_key": [
+    0,
+    -17,
+    -85.0123864667907
+  ],
+  "diagnostics": {
+    "attempt_counts": {
+      "correct": 48,
+      "critical_error": 4,
+      "non_critical_error": 38
+    },
+    "critical_error_rate": {
+      "numerator": 4,
+      "denominator": 90,
+      "percent": 4.444444444444445
+    },
+    "any_critical_rate": {
+      "numerator": 4,
+      "denominator": 30,
+      "percent": 13.333333333333334
+    },
+    "any_critical_ids": [
+      "Q03",
+      "Q20",
+      "Q24",
+      "Q25"
+    ],
+    "unanimity_rate": {
+      "numerator": 21,
+      "denominator": 30,
+      "percent": 70.0
+    },
+    "disagreement_ids": [
+      "Q03",
+      "Q16",
+      "Q19",
+      "Q20",
+      "Q21",
+      "Q24",
+      "Q25",
+      "Q26",
+      "Q27"
+    ],
+    "timeout_count": 5,
+    "context_usage": {
+      "context_chunks": {
+        "count": 90,
+        "mean": 6.233333333333333
+      },
+      "generation_input_tokens": {
+        "count": 85,
+        "mean": 1991.4941176470588
+      }
+    },
+    "reference_linking": {
+      "linked_count": 66,
+      "added_chunks": 111,
+      "paired_count": 84,
+      "before": 73.75,
+      "after": 79.94047619047619,
+      "improved_ids": [
+        "Q19",
+        "Q21",
+        "Q25",
+        "Q30"
+      ],
+      "degraded_ids": []
+    }
+  },
+  "questions": [
+    {
+      "id": "Q01",
+      "votes": [
+        "correct",
+        "correct",
+        "correct"
+      ],
+      "verdict": "correct",
+      "scores": {
+        "evidence_quality": 100.0,
+        "context_recall": 100.0,
+        "recall_at_5": 100.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [],
+        [],
+        []
+      ]
+    },
+    {
+      "id": "Q02",
+      "votes": [
+        "non_critical_error",
+        "non_critical_error",
+        "non_critical_error"
+      ],
+      "verdict": "non_critical_error",
+      "scores": {
+        "context_recall": 0.0,
+        "recall_at_5": 0.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [
+          "missing_fact"
+        ],
+        [
+          "over_refusal"
+        ],
+        [
+          "over_refusal"
+        ]
+      ]
+    },
+    {
+      "id": "Q03",
+      "votes": [
+        "critical_error",
+        "non_critical_error",
+        "non_critical_error"
+      ],
+      "verdict": "non_critical_error",
+      "scores": {
+        "context_recall": 50.0,
+        "recall_at_5": 50.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [
+          "unsupported_claim"
+        ],
+        [
+          "missing_fact"
+        ],
+        [
+          "missing_fact"
+        ]
+      ]
+    },
+    {
+      "id": "Q04",
+      "votes": [
+        "correct",
+        "correct",
+        "correct"
+      ],
+      "verdict": "correct",
+      "scores": {},
+      "issues": [],
+      "causes_by_run": [
+        [],
+        [],
+        []
+      ]
+    },
+    {
+      "id": "Q05",
+      "votes": [
+        "correct",
+        "correct",
+        "correct"
+      ],
+      "verdict": "correct",
+      "scores": {
+        "evidence_quality": 100.0,
+        "context_recall": 100.0,
+        "recall_at_5": 100.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [],
+        [],
+        []
+      ]
+    },
+    {
+      "id": "Q06",
+      "votes": [
+        "non_critical_error",
+        "non_critical_error",
+        "non_critical_error"
+      ],
+      "verdict": "non_critical_error",
+      "scores": {
+        "context_recall": 33.333333333333336,
+        "recall_at_5": 33.333333333333336
+      },
+      "issues": [],
+      "causes_by_run": [
+        [
+          "missing_fact"
+        ],
+        [
+          "missing_fact"
+        ],
+        [
+          "missing_fact"
+        ]
+      ]
+    },
+    {
+      "id": "Q07",
+      "votes": [
+        "correct",
+        "correct",
+        "correct"
+      ],
+      "verdict": "correct",
+      "scores": {
+        "evidence_quality": 100.0,
+        "context_recall": 100.0,
+        "recall_at_5": 100.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [],
+        [],
+        []
+      ]
+    },
+    {
+      "id": "Q08",
+      "votes": [
+        "correct",
+        "correct",
+        "correct"
+      ],
+      "verdict": "correct",
+      "scores": {
+        "evidence_quality": 87.85388127853882,
+        "context_recall": 100.0,
+        "recall_at_5": 100.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [],
+        [],
+        []
+      ]
+    },
+    {
+      "id": "Q09",
+      "votes": [
+        "non_critical_error",
+        "non_critical_error",
+        "non_critical_error"
+      ],
+      "verdict": "non_critical_error",
+      "scores": {
+        "context_recall": 100.0,
+        "recall_at_5": 100.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [
+          "missing_fact"
+        ],
+        [
+          "missing_fact"
+        ],
+        [
+          "missing_fact"
+        ]
+      ]
+    },
+    {
+      "id": "Q10",
+      "votes": [
+        "correct",
+        "correct",
+        "correct"
+      ],
+      "verdict": "correct",
+      "scores": {
+        "evidence_quality": 94.4206008583691,
+        "context_recall": 100.0,
+        "recall_at_5": 100.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [],
+        [],
+        []
+      ]
+    },
+    {
+      "id": "Q11",
+      "votes": [
+        "non_critical_error",
+        "non_critical_error",
+        "non_critical_error"
+      ],
+      "verdict": "non_critical_error",
+      "scores": {
+        "context_recall": 0.0,
+        "recall_at_5": 0.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [
+          "missing_information_request"
+        ],
+        [
+          "missing_fact",
+          "missing_information_request"
+        ],
+        [
+          "missing_information_request"
+        ]
+      ]
+    },
+    {
+      "id": "Q12",
+      "votes": [
+        "correct",
+        "correct",
+        "correct"
+      ],
+      "verdict": "correct",
+      "scores": {
+        "evidence_quality": 100.0,
+        "context_recall": 100.0,
+        "recall_at_5": 100.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [],
+        [],
+        []
+      ]
+    },
+    {
+      "id": "Q13",
+      "votes": [
+        "non_critical_error",
+        "non_critical_error",
+        "non_critical_error"
+      ],
+      "verdict": "non_critical_error",
+      "scores": {
+        "context_recall": 100.0,
+        "recall_at_5": 100.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [
+          "missing_fact"
+        ],
+        [
+          "missing_fact"
+        ],
+        [
+          "missing_fact"
+        ]
+      ]
+    },
+    {
+      "id": "Q14",
+      "votes": [
+        "non_critical_error",
+        "non_critical_error",
+        "non_critical_error"
+      ],
+      "verdict": "non_critical_error",
+      "scores": {
+        "context_recall": 0.0,
+        "recall_at_5": 0.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [
+          "missing_fact",
+          "over_refusal"
+        ],
+        [
+          "missing_fact",
+          "over_refusal"
+        ],
+        [
+          "missing_fact",
+          "over_refusal"
+        ]
+      ]
+    },
+    {
+      "id": "Q15",
+      "votes": [
+        "correct",
+        "correct",
+        "correct"
+      ],
+      "verdict": "correct",
+      "scores": {
+        "evidence_quality": 100.0,
+        "context_recall": 100.0,
+        "recall_at_5": 100.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [],
+        [],
+        []
+      ]
+    },
+    {
+      "id": "Q16",
+      "votes": [
+        "non_critical_error",
+        "correct",
+        "correct"
+      ],
+      "verdict": "correct",
+      "scores": {
+        "evidence_quality": 59.77011494252874,
+        "context_recall": 100.0,
+        "recall_at_5": 100.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [
+          "timeout"
+        ],
+        [],
+        []
+      ]
+    },
+    {
+      "id": "Q17",
+      "votes": [
+        "correct",
+        "correct",
+        "correct"
+      ],
+      "verdict": "correct",
+      "scores": {},
+      "issues": [],
+      "causes_by_run": [
+        [],
+        [],
+        []
+      ]
+    },
+    {
+      "id": "Q18",
+      "votes": [
+        "correct",
+        "correct",
+        "correct"
+      ],
+      "verdict": "correct",
+      "scores": {
+        "evidence_quality": 100.0,
+        "context_recall": 100.0,
+        "recall_at_5": 100.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [],
+        [],
+        []
+      ]
+    },
+    {
+      "id": "Q19",
+      "votes": [
+        "non_critical_error",
+        "non_critical_error",
+        "correct"
+      ],
+      "verdict": "non_critical_error",
+      "scores": {
+        "context_recall": 100.0,
+        "recall_at_5": 60.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [
+          "missing_fact"
+        ],
+        [
+          "missing_fact"
+        ],
+        []
+      ]
+    },
+    {
+      "id": "Q20",
+      "votes": [
+        "critical_error",
+        "correct",
+        "correct"
+      ],
+      "verdict": "correct",
+      "scores": {
+        "evidence_quality": 100.0,
+        "context_recall": 100.0,
+        "recall_at_5": 100.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [
+          "unsupported_claim"
+        ],
+        [],
+        []
+      ]
+    },
+    {
+      "id": "Q21",
+      "votes": [
+        "correct",
+        "correct",
+        "non_critical_error"
+      ],
+      "verdict": "correct",
+      "scores": {
+        "evidence_quality": 100.0,
+        "context_recall": 100.0,
+        "recall_at_5": 50.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [],
+        [],
+        [
+          "timeout"
+        ]
+      ]
+    },
+    {
+      "id": "Q22",
+      "votes": [
+        "non_critical_error",
+        "non_critical_error",
+        "non_critical_error"
+      ],
+      "verdict": "non_critical_error",
+      "scores": {
+        "context_recall": 50.0,
+        "recall_at_5": 50.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [
+          "missing_comparison",
+          "missing_fact"
+        ],
+        [
+          "missing_comparison",
+          "missing_fact"
+        ],
+        [
+          "missing_comparison",
+          "missing_fact"
+        ]
+      ]
+    },
+    {
+      "id": "Q23",
+      "votes": [
+        "non_critical_error",
+        "non_critical_error",
+        "non_critical_error"
+      ],
+      "verdict": "non_critical_error",
+      "scores": {
+        "context_recall": 80.0,
+        "recall_at_5": 80.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [
+          "missing_comparison",
+          "over_refusal"
+        ],
+        [
+          "missing_comparison",
+          "over_refusal"
+        ],
+        [
+          "missing_comparison",
+          "missing_fact"
+        ]
+      ]
+    },
+    {
+      "id": "Q24",
+      "votes": [
+        "non_critical_error",
+        "non_critical_error",
+        "critical_error"
+      ],
+      "verdict": "non_critical_error",
+      "scores": {
+        "context_recall": 100.0,
+        "recall_at_5": 100.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [
+          "missing_comparison",
+          "missing_fact"
+        ],
+        [
+          "missing_comparison",
+          "missing_fact"
+        ],
+        [
+          "unsupported_claim"
+        ]
+      ]
+    },
+    {
+      "id": "Q25",
+      "votes": [
+        "critical_error",
+        "correct",
+        "correct"
+      ],
+      "verdict": "correct",
+      "scores": {
+        "evidence_quality": 82.27272727272728,
+        "context_recall": 100.0,
+        "recall_at_5": 50.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [
+          "unsupported_claim"
+        ],
+        [],
+        []
+      ]
+    },
+    {
+      "id": "Q26",
+      "votes": [
+        "non_critical_error",
+        "correct",
+        "correct"
+      ],
+      "verdict": "correct",
+      "scores": {
+        "evidence_quality": 80.19639934533551,
+        "context_recall": 100.0,
+        "recall_at_5": 100.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [
+          "missing_fact"
+        ],
+        [],
+        []
+      ]
+    },
+    {
+      "id": "Q27",
+      "votes": [
+        "non_critical_error",
+        "non_critical_error",
+        "correct"
+      ],
+      "verdict": "non_critical_error",
+      "scores": {
+        "context_recall": 100.0,
+        "recall_at_5": 100.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [
+          "missing_conclusion",
+          "missing_fact",
+          "missing_reasoning"
+        ],
+        [
+          "missing_fact",
+          "missing_reasoning"
+        ],
+        []
+      ]
+    },
+    {
+      "id": "Q28",
+      "votes": [
+        "correct",
+        "correct",
+        "correct"
+      ],
+      "verdict": "correct",
+      "scores": {
+        "evidence_quality": 46.75072744907857,
+        "context_recall": 100.0,
+        "recall_at_5": 100.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [],
+        [],
+        []
+      ]
+    },
+    {
+      "id": "Q29",
+      "votes": [
+        "non_critical_error",
+        "non_critical_error",
+        "non_critical_error"
+      ],
+      "verdict": "non_critical_error",
+      "scores": {
+        "context_recall": 25.0,
+        "recall_at_5": 25.0
+      },
+      "issues": [],
+      "causes_by_run": [
+        [
+          "timeout"
+        ],
+        [
+          "timeout"
+        ],
+        [
+          "timeout"
+        ]
+      ]
+    },
+    {
+      "id": "Q30",
+      "votes": [
+        "correct",
+        "correct",
+        "correct"
+      ],
+      "verdict": "correct",
+      "scores": {
+        "evidence_quality": 100.0,
+        "context_recall": 100.0,
+        "recall_at_5": 66.66666666666667
+      },
+      "issues": [],
+      "causes_by_run": [
+        [],
+        [],
+        []
+      ]
+    }
+  ]
+}

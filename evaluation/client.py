@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 from openai import APIError, OpenAI
 from pydantic import ValidationError
 
+from app.completion import CHAT_OPTIONS, collect_completion
 from app.tracing import ApiRecorder
 from evaluation.schemas import (
     RESULT_TYPES,
@@ -27,7 +28,7 @@ from evaluation.schemas import (
 
 MAX_ATTEMPTS = 3
 # 실제 요청과 재개 시 대조하는 실험 설정에 같은 추론 강도를 사용한다.
-REASONING_EFFORT = {"terra": "medium", "sonnet": "medium", "helium": "low"}
+JUDGE_OPTIONS = {"reasoning_effort": "medium", **CHAT_OPTIONS}
 ENV_PATH = Path(__file__).resolve().parents[1] / ".env"
 SONNET_OUTPUT = Path(__file__).resolve().parent / "prompts" / "sonnet_output.txt"
 
@@ -102,7 +103,7 @@ def judge_settings(prompt: str, *, primary: bool = True) -> dict:
         role: {
             "model": model,
             "endpoint_sha256": hashlib.sha256(url.encode()).hexdigest(),
-            "reasoning_effort": REASONING_EFFORT[role],
+            **JUDGE_OPTIONS,
         }
         for role, (_, url, model) in panel.items()
     }
@@ -159,7 +160,7 @@ def _call_model(
 ) -> JudgeCall:
     key, url, model = settings
     prompt = messages[0]["content"]
-    options = {"reasoning_effort": REASONING_EFFORT[role]}
+    options = JUDGE_OPTIONS.copy()
     if role == "sonnet":
         # 이 엔드포인트는 response_format을 거부한다. 검증 규칙은 그대로 적용한다.
         schema = json.dumps(response_format["json_schema"]["schema"], ensure_ascii=False)
@@ -183,15 +184,12 @@ def _call_model(
             content = None
             try:
                 response = recorder.call(
-                    client.chat.completions.create,
+                    collect_completion, client=client,
                     model=model, messages=messages, **options,
                 )
-                choices = getattr(response, "choices", None)
-                choice = choices[0] if isinstance(choices, list) and choices else None
-                content = getattr(getattr(choice, "message", None), "content", None)
-                if getattr(choice, "finish_reason", None) != "stop":
-                    raise ValueError("채점 응답이 완성되지 않았습니다.")
-                if not isinstance(content, str):
+                content = response.content
+                response.check_finished()
+                if not content:
                     raise ValueError("채점 응답 본문이 없습니다.")
                 result = parse_result(stage, content, answer=answer, parts=parts)
             except APIError as exc:

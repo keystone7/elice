@@ -8,11 +8,12 @@ from openai import OpenAI
 from pydantic import BaseModel
 
 from app.chunker import citation_pages
+from app.completion import CHAT_OPTIONS, collect_completion
 from app.tracing import ApiRecorder, Trace, measure
 
 
 # Luna의 medium 추론에서는 온도를 지정하지 않는다.
-GENERATION_OPTIONS = {"reasoning_effort": "medium"}
+GENERATION_OPTIONS = {"reasoning_effort": "medium", **CHAT_OPTIONS}
 SYSTEM_PROMPT = (Path(__file__).parent / "prompts" / "generation.txt").read_text(
     encoding="utf-8"
 ).strip()
@@ -25,6 +26,15 @@ class ModelAnswer(BaseModel):
     answerable: bool
     answer: str
     citation_ids: list[int]
+
+
+ANSWER_FORMAT = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": ModelAnswer.__name__, "strict": True,
+        "schema": {**ModelAnswer.model_json_schema(), "additionalProperties": False},
+    },
+}
 
 
 def build_prompt(query: str, chunks: list[dict[str, Any]]) -> str:
@@ -89,15 +99,16 @@ def generate_answer(
     with measure(trace, "llm_call", "generation"):
         with OpenAI(api_key=api_key, base_url=base_url, **recorder.client_options()) as client:
             response = recorder.call(
-                client.chat.completions.parse,
+                collect_completion, client=client,
                 model=model,
                 messages=messages,
-                response_format=ModelAnswer,
+                response_format=ANSWER_FORMAT,
                 **GENERATION_OPTIONS,
             )
 
     with measure(trace, "postprocessing", "generation"):
-        result = response.choices[0].message.parsed
+        response.check_finished()
+        result = ModelAnswer.model_validate_json(response.content) if response.content else None
         if trace is not None and result is not None:
             trace["model_output"] = result.model_dump(mode="json")
         if result is None or not result.answerable or not result.answer.strip():

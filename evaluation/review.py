@@ -171,6 +171,8 @@ def create_app(
 def main():
     parser = argparse.ArgumentParser(description="골든 셋 검수 또는 응답 채점 화면을 실행합니다.")
     parser.add_argument("--run", help="사람이 채점할 실험명. 생략하면 골든 셋 자체를 검수합니다.")
+    parser.add_argument("--golden-set", type=Path, default=runner.GOLDEN_SET, help="검수할 골든 셋")
+    parser.add_argument("--results-dir", type=Path, default=runner.RESULTS, help="실험 폴더가 있는 경로")
     parser.add_argument("--port", type=int, help="기본 포트는 골든 셋 8765, 응답 채점 8766입니다.")
     parser.add_argument("--open", action="store_true", help="기본 브라우저에서 검수 화면 열기")
     args = parser.parse_args()
@@ -179,7 +181,7 @@ def main():
     if not 1 <= args.port <= 65535:
         parser.error("포트 번호는 1~65535여야 합니다.")
     try:
-        app = create_app(run_name=args.run)
+        app = create_app(golden_set=args.golden_set, run_name=args.run, results_dir=args.results_dir)
     except (ValueError, OSError, KeyError) as exc:
         raise SystemExit(str(exc)) from None
     url = f"http://127.0.0.1:{args.port}"

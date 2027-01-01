@@ -118,15 +118,17 @@ def print_summary(result: dict) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", nargs=3, required=True, help="세 회차의 실행명")
+    parser.add_argument("--golden-set", type=Path, default=runner.GOLDEN_SET, help="실행 당시의 골든 셋")
+    parser.add_argument("--results-dir", type=Path, default=runner.RESULTS, help="실험 폴더가 있는 경로")
     parser.add_argument("--dry-run", action="store_true", help="파일을 저장하지 않고 집계")
     args = parser.parse_args()
     try:
-        result = run(args.runs, dry_run=args.dry_run)
+        result = run(args.runs, golden_set=args.golden_set, results_dir=args.results_dir, dry_run=args.dry_run)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise SystemExit(str(exc)) from None
     print_summary(result)
     if not args.dry_run:
-        print("저장 위치", runner.RESULTS / args.runs[0] / "aggregate.json")
+        print("저장 위치", args.results_dir / args.runs[0] / "aggregate.json")
 
 
 if __name__ == "__main__":

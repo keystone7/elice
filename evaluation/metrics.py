@@ -175,7 +175,8 @@ def _citations(response: dict, chunks: dict[int, dict]) -> list[dict]:
     return cited
 
 
-def _quality(locations: dict[str, list[Positions]], chunks: list[dict], pages: Pages) -> dict:
+def _quality(locations: dict[str, list[Positions]], chunks: list[dict], pages: Pages,
+             required_ids: set[str]) -> dict:
     cited = _union(chunks)
     aliases = _aliases(chunks, pages)
     gold = set()
@@ -184,13 +185,14 @@ def _quality(locations: dict[str, list[Positions]], chunks: list[dict], pages: P
         # max는 비율이 같을 때 먼저 등록한 위치를 선택한다.
         best = max(alternatives, key=lambda pos: len(pos & cited) / len(pos))
         gold.update(best)
-        if best <= cited:
+        # 보조 근거를 인용하면 관련 문자로 인정하되 빠져도 충족률은 낮추지 않는다.
+        if eid in required_ids and best <= cited:
             covered.append(eid)
     # 어느 수록 위치의 근거든 인정하지만 실제로 한 번 제시한 글자는 한 번만 센다.
     matched = len({aliases.get(pos, pos) for pos in gold & cited} - {None})
     cited_chars = len({aliases.get(pos, pos) for pos in cited} - {None})
     precision = min(1, PRECISION_FACTOR * matched / cited_chars) if cited_chars else 0
-    recall = len(covered) / len(locations)
+    recall = len(covered) / len(required_ids)
     return {
         "status": "completed", "score": 100 * precision * recall,
         "precision": precision, "recall": recall, "covered_ids": covered,
@@ -203,11 +205,15 @@ def resolve_locations(question: dict, pages: Pages) -> dict[str, list[Positions]
     locations = {}
     for entry in question["evidence"]:
         eid = entry["id"]
+        if not isinstance(entry.get("required_for_recall", True), bool):
+            raise ValueError(f"required_for_recall은 불리언이어야 합니다. {eid}")
         if eid in locations or not entry["alternatives"]:
             raise ValueError(f"근거 ID 또는 인정 위치를 확인하세요. {eid}")
         locations[eid] = [
             _location(entry["source"], alt["spans"], pages) for alt in entry["alternatives"]
         ]
+    if locations and not any(e.get("required_for_recall", True) for e in question["evidence"]):
+        raise ValueError("근거가 있는 문항은 필수 근거가 하나 이상 필요합니다.")
     return locations
 
 
@@ -226,25 +232,28 @@ def calculate(question: dict, row: dict, verdict: str | None, pages: Pages) -> d
     if row["status"] not in {"completed", "timeout"}:
         raise ValueError("응답 수집이 끝나지 않았습니다.")
     locations = resolve_locations(question, pages)
+    required = {e["id"]: locations[e["id"]] for e in question["evidence"]
+                if e.get("required_for_recall", True)}
     if not locations:
         quality = recall = context = {"status": "skipped", "reason": "no_evidence", "score": None}
     else:
         chunks = _chunks(row, pages)
-        vector = _ranked(row["vector_chunks"], pages) if "vector_chunks" in row else chunks
-        recall = _recall([vector[i] for i in sorted(vector)[:TOP_K]], locations)
-        # 실제 전달된 문맥만 사용한다. 빈 자리를 벡터 검색 6~8위로 채우지 않는다.
-        context = _recall(list(chunks.values()), locations)
+        initial = row.get("initial_chunks", row.get("vector_chunks"))
+        ranked = _ranked(initial, pages) if initial is not None else chunks
+        recall = _recall([ranked[i] for i in sorted(ranked)[:TOP_K]], required)
+        # 실제 전달된 문맥만 사용한다. 빈 자리를 검색 6~8위로 채우지 않는다.
+        context = _recall(list(chunks.values()), required)
         if row["status"] == "timeout" or verdict in {"critical_error", "non_critical_error"}:
             quality = {"status": "skipped", "reason": "incorrect_answer", "score": None}
         elif verdict is None:
             quality = {"status": "pending", "reason": "awaiting_verdict", "score": None}
         elif verdict == "correct":
-            quality = _quality(locations, _citations(row["response"], chunks), pages)
+            quality = _quality(locations, _citations(row["response"], chunks), pages, set(required))
         else:
             raise ValueError("알 수 없는 정오 판정입니다.")
     return {
         "status": "pending" if quality["status"] == "pending" else recall["status"],
-        "required_ids": list(locations),
+        "required_ids": list(required),
         "evidence_quality": quality, "recall_at_5": recall, "context_recall": context,
         "elapsed_ms": (perf_counter_ns() - start) / 1_000_000,
     }

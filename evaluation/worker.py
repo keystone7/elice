@@ -8,13 +8,14 @@ from time import perf_counter_ns
 
 from openai import APIError
 
+from app.completion import IncompleteCompletion
 from app.generator import generate_answer
 from app.rag import ask
+from app.retriever import SearchIndex
 from app.tracing import ProgressTrace, Trace, measure, trace_question
-from app.vector_store import Index
 
 
-def _serve(pipe: Connection, index: Index | None, top_k: int, link_references: bool) -> None:
+def _serve(pipe: Connection, index: SearchIndex | None, top_k: int, link_references: bool) -> None:
     # Ctrl+C 처리는 결과 파일을 관리하는 부모 프로세스가 맡는다.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
 
@@ -37,8 +38,8 @@ def _serve(pipe: Connection, index: Index | None, top_k: int, link_references: b
             except Exception as exc:
                 # 재시도는 SDK가 실패한 API 호출에 대해서만 수행한다.
                 code = getattr(exc, "status_code", None)
-                transient = isinstance(exc, APIError) and (
-                    code is None or code in (408, 409, 429) or code >= 500
+                transient = isinstance(exc, IncompleteCompletion) or (
+                    isinstance(exc, APIError) and (code is None or code in (408, 409, 429) or code >= 500)
                 )
                 pipe.send(("execution_error" if transient else "fatal", dict(trace), {}))
             else:
@@ -59,7 +60,7 @@ def _timeout(trace: Trace, active: dict[str, int], deadline: int) -> Trace:
 
 
 class Worker:
-    def __init__(self, index: Index | None, top_k: int, timeout_s: float, *, link_references: bool = False):
+    def __init__(self, index: SearchIndex | None, top_k: int, timeout_s: float, *, link_references: bool = False):
         self.index = index
         self.link_references = link_references
         self.top_k = top_k

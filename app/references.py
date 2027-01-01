@@ -54,8 +54,8 @@ def _contains(chunk: dict, paragraph: str | None, item: str | None) -> bool:
     return True
 
 
-def link_reference(ranked: list[dict], top_k: int) -> list[dict]:
-    """벡터 검색 순서를 보존하고 최초 K개가 직접 참조하는 청크만 덧붙인다."""
+def link_reference(ranked: list[dict], top_k: int, *, rank_key: str = "vector_rank") -> list[dict]:
+    """검색 순서를 보존하고 최초 K개가 직접 참조하는 청크만 덧붙인다."""
     original = ranked[:top_k]
     if not original or len(ranked) <= top_k:
         return original
@@ -100,7 +100,7 @@ def link_reference(ranked: list[dict], top_k: int) -> list[dict]:
             existing.add(target["chunk_id"])
             extra.append({**target, "reference": {
                 "from_chunk_id": parent["chunk_id"], "text": match.group(),
-                "vector_rank": rank,
+                rank_key: rank,
             }})
             if len(extra) == MAX_REFERENCES:
                 return original + extra

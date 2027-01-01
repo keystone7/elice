@@ -66,6 +66,24 @@ class GoldenSetTest(unittest.TestCase):
                         covered.update(part.get("fact_ids", []))
                     self.assertEqual(covered, fact_ids)
 
+    def test_revision_preserves_old_reports_and_distinguishes_supplementary_sources(self):
+        from evaluation import oracle, runner
+
+        old = DATA / "evaluation" / "golden_set_v2.json"
+        baseline = DATA.parent / "results" / "baseline_v2" / "run_config.json"
+        self.assertEqual(runner._digest(old), json.loads(baseline.read_text(encoding="utf-8"))[
+            "settings"]["golden_set_sha256"])
+        self.assertNotEqual(runner._digest(old), runner._digest(runner.GOLDEN_SET))
+        qs = {q["id"]: q for q in self.questions}
+        supplemental = {(k, e["id"]) for k, q in qs.items() for e in q["evidence"]
+                        if not e.get("required_for_recall", True)}
+        self.assertEqual(supplemental, {("Q11", "E2"), ("Q16", "E2"), ("Q30", "E4")})
+        contexts = oracle.build_contexts(qs, self.pages)
+        self.assertTrue(any("미리 통지" in c["text"] for c in contexts["Q03"]))
+        self.assertTrue(any("국가연구개발혁신법" in c["text"] for c in contexts["Q16"]))
+        self.assertEqual(qs["Q25"]["required_facts"][0]["evidence_ids"], ["E1", "E2"])
+
+
     def test_criteria(self):
         fields = {
             "procedure": ["required_order"],

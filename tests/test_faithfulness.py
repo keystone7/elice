@@ -14,6 +14,7 @@ from app.generator import FIXED_REFUSAL, build_citations, build_prompt
 from evaluation import judge, metrics, report, runner
 from evaluation.client import JudgeRequestError
 from evaluation.judges import faithfulness
+from tests.mock_chat import chat_response
 
 
 def response(question):
@@ -102,13 +103,7 @@ class _JudgeRunCase(unittest.TestCase):
                 reply = reply(json.loads(body["messages"][1]["content"]))
             if isinstance(reply, int):
                 return httpx2.Response(reply, json={"error": {"message": "judge-secret"}})
-            return httpx2.Response(200, json={
-                "id": "mock", "created": 1, "model": "mock-terra", "object": "chat.completion",
-                "choices": [{
-                    "index": 0, "finish_reason": "stop",
-                    "message": {"role": "assistant", "content": json.dumps(reply)},
-                }],
-            })
+            return chat_response(json.dumps(reply))
 
         self.enterContext(patch.object(httpx2.HTTPTransport, "handle_request", offline_send))
 
@@ -162,7 +157,8 @@ class FaithfulnessRunTest(_JudgeRunCase):
         self.assertEqual(scores["api_usage"]["total"]["calls"], 4)
         self.assertEqual(scores["cross_checks"][0]["decision"], "pass")
         self.assertEqual(scores["cross_checks"][0]["votes"]["terra"], "critical_error")
-        self.assertEqual(scores["settings"]["cross_check"]["helium"]["reasoning_effort"], "low")
+        self.assertEqual(scores["settings"]["cross_check"]["helium"]["reasoning_effort"], "medium")
+        self.assertEqual(scores["settings"]["cross_check"]["helium"]["max_completion_tokens"], 8192)
         self.assertEqual(scores["settings"]["cross_check"]["rule"], "critical_median_v2")
         self.assertEqual(scores["settings"]["cross_check"]["sonnet"]["reasoning_effort"], "medium")
         self.assertNotIn("judge-secret", self.output.read_text(encoding="utf-8"))

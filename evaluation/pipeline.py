@@ -10,6 +10,14 @@ from evaluation import aggregate, judge, metrics, report, runner
 from evaluation import oracle as oracle_context
 from evaluation.judges import refusal
 from app.references import POLICY
+from app.retriever import RETRIEVERS
+
+
+def _check_retriever(retriever: str, *, skip_search: bool, config: dict | None = None) -> None:
+    if retriever not in RETRIEVERS or (skip_search and retriever != "vector"):
+        raise ValueError("--retriever 옵션은 검색을 실행하는 실험에서만 사용할 수 있습니다.")
+    if config and not skip_search and config["settings"].get("retriever", "vector") != retriever:
+        raise ValueError(f"{config['run_name']}과 --retriever 옵션이 일치하지 않습니다.")
 
 
 def _next_step(response: dict, record: dict, *, oracle: bool = False) -> str | None:
@@ -33,8 +41,9 @@ def run(
     name: str, *, resume: bool = False, limit: int | None = None, dry_run: bool = False,
     golden_set: Path = runner.GOLDEN_SET, results_dir: Path = runner.RESULTS,
     index_dir: Path = runner.INDEX_DIR, oracle: bool = False, regrade_from: str | None = None,
-    link_references: bool = False,
+    link_references: bool = False, retriever: str = "vector",
 ) -> dict:
+    _check_retriever(retriever, skip_search=oracle or bool(regrade_from))
     if link_references and (oracle or regrade_from):
         raise ValueError("참조 조항 연결은 검색을 실행하는 실험에서만 사용할 수 있습니다.")
     if not re.fullmatch(r"[\w-]+", name):
@@ -46,6 +55,7 @@ def run(
         raise ValueError("재채점 재개 시 새 실험명과 --resume만 사용하세요.")
     if resume:
         config, questions, responses, records = judge.load_run(name, golden_set, results_dir)
+        _check_retriever(retriever, skip_search=bool(config.get("regrade_from")), config=config)
         if not config.get("regrade_from") and config["settings"].get("reference_linking") != (
             POLICY if link_references else None
         ):
@@ -137,7 +147,7 @@ def run(
         print(f"[1/{total}] 답변 수집 {count}문항", flush=True)
         responses = runner.run(
             name, resume=resume, limit=count, index_dir=index_dir, oracle_contexts=contexts,
-            link_references=link_references, **options,
+            link_references=link_references, retriever=retriever, **options,
         )
 
     # 일시적인 API 오류로 답변 수집이 끝나지 않은 문항은 다음 실행으로 넘긴다.
@@ -164,9 +174,10 @@ def run_three(
     name: str, *, resume: bool = False, limit: int | None = None, dry_run: bool = False,
     golden_set: Path = runner.GOLDEN_SET, results_dir: Path = runner.RESULTS,
     index_dir: Path = runner.INDEX_DIR, oracle: bool = False,
-    link_references: bool = False,
+    link_references: bool = False, retriever: str = "vector",
 ) -> dict | None:
     """각 회차를 독립 실행하고 세 회차가 모두 끝난 뒤에만 집계한다."""
+    _check_retriever(retriever, skip_search=oracle)
     if not re.fullmatch(r"[\w-]+", name):
         raise ValueError("실험명을 확인하세요.")
     if limit is not None and limit < 1:
@@ -185,6 +196,7 @@ def run_three(
         config, questions, responses, records = judge.load_run(n, golden_set, results_dir)
         if config.get("regrade_from"):
             raise ValueError(f"{n}은 재채점본입니다. 독립 실행 세 회차가 필요합니다.")
+        _check_retriever(retriever, skip_search=oracle, config=config)
         if (config["settings"].get("context_mode") == "oracle") != oracle:
             raise ValueError(f"{n}과 --oracle 옵션이 일치하지 않습니다.")
         if config["settings"].get("reference_linking") != (POLICY if link_references else None):
@@ -196,7 +208,7 @@ def run_three(
         pages = metrics.load_pages()
         contexts = oracle_context.build_contexts(questions, pages) if oracle else None
         settings = runner._settings(golden_set, index_dir, runner.TIMEOUT_S, oracle_contexts=contexts,
-                                    link_references=link_references)
+                                    link_references=link_references, retriever=retriever)
         for n, config in saved.items():
             if config["settings"] != settings:
                 raise ValueError(f"{n}의 인덱스 또는 실행 설정이 달라졌습니다. 새 실험명을 사용하세요.")
@@ -217,7 +229,7 @@ def run_three(
             continue
         result = run(n, resume=n in saved, limit=limit, dry_run=dry_run, oracle=oracle,
                      index_dir=index_dir, golden_set=golden_set, results_dir=results_dir,
-                     link_references=link_references)
+                     link_references=link_references, retriever=retriever)
         if dry_run:
             continue
         if not result["incomplete"]:
@@ -240,11 +252,13 @@ def run_three(
 def main() -> None:
     parser = argparse.ArgumentParser(description="답변 수집, 채점, 지표 계산과 리포트 생성을 실행합니다.")
     parser.add_argument("--run", help="results 아래의 실험명 (Oracle 기본값 oracle_context)")
+    parser.add_argument("--golden-set", type=Path, default=runner.GOLDEN_SET, help="실험에 사용할 골든 셋")
     parser.add_argument("--repeat", type=int, choices=(1, 3), default=1,
                         help="3이면 같은 설정으로 세 번 실행하고 자동 집계 (기본 1)")
     parser.add_argument("--regrade-from", help="기존 실험의 답변과 검색 결과를 새 실험명으로 재채점")
     parser.add_argument("--oracle", action="store_true", help="검색 대신 골든 셋의 원문만 생성기에 전달")
     parser.add_argument("--link-references", action="store_true", help="상위 검색 결과의 참조 조항을 자동 연결")
+    parser.add_argument("--retriever", choices=RETRIEVERS, default="vector", help="최초 검색 방식")
     parser.add_argument("--index-dir", type=Path, default=runner.INDEX_DIR,
                         help="평가에 사용할 인덱스 폴더")
     parser.add_argument("--resume", action="store_true", help="기존 실험의 미완료 작업만 재개")
@@ -261,11 +275,12 @@ def main() -> None:
                 parser.error("--repeat 3은 독립 실행이므로 --regrade-from과 함께 쓸 수 없습니다.")
             run_three(args.run or "oracle_context", oracle=args.oracle, index_dir=args.index_dir,
                       resume=args.resume, limit=args.limit, dry_run=args.dry_run,
-                      link_references=args.link_references)
+                      link_references=args.link_references, retriever=args.retriever, golden_set=args.golden_set)
             return
         result = run(args.run or "oracle_context", oracle=args.oracle, index_dir=args.index_dir,
                      resume=args.resume, limit=args.limit, dry_run=args.dry_run,
-                     regrade_from=args.regrade_from, link_references=args.link_references)
+                     regrade_from=args.regrade_from, link_references=args.link_references,
+                     retriever=args.retriever, golden_set=args.golden_set)
     except KeyboardInterrupt:
         raise SystemExit("실행을 중단했습니다. --resume으로 재개할 수 있습니다.") from None
     except (OSError, ValueError, RuntimeError, EOFError, KeyError, TypeError) as exc:

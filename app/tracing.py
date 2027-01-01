@@ -56,7 +56,7 @@ def trace_question(trace: Trace | None, question: str, top_k: int | None):
             yield
     finally:
         # 인덱스가 미리 로드되지 않은 CLI 실행에서도 준비 시간은 제외한다.
-        if top_k is not None and timings["retrieval"]["query_embedding"] is None:
+        if top_k is not None and timings["retrieval"]["total"] is None:
             timings["total"] = None
         elif timings["index_load"] is not None:
             timings["total"] = round(timings["total"] - timings["index_load"], 6)
@@ -166,6 +166,8 @@ class ApiRecorder:
         finally:
             self.current["elapsed_ms"] = (perf_counter_ns() - start) / 1_000_000
 
+        if hasattr(response, "finish_reason"):
+            self.current["finish_reason"] = response.finish_reason
         usage = getattr(response, "usage", None)
         if usage is not None:
             details = getattr(usage, "completion_tokens_details", None)

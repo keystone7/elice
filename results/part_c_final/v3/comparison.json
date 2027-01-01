@@ -1,0 +1,339 @@
+{
+  "ranking": [
+    "hybrid_refs_v3",
+    "hierarchical_refs_v3",
+    "bm25_refs_v3",
+    "hierarchical_v3",
+    "baseline_v3"
+  ],
+  "experiments": {
+    "baseline_v3": {
+      "runs": [
+        "baseline_v3",
+        "baseline_v3_2",
+        "baseline_v3_3"
+      ],
+      "summary": {
+        "total": 30,
+        "correct": 12,
+        "critical_error": 3,
+        "non_critical_error": 15,
+        "unjudged": 0,
+        "accuracy_pct": 40.0,
+        "metrics": {
+          "evidence_quality": {
+            "count": 10,
+            "mean": 51.407768855726715
+          },
+          "context_recall": {
+            "count": 28,
+            "mean": 51.607142857142854
+          },
+          "recall_at_5": {
+            "count": 28,
+            "mean": 51.607142857142854
+          }
+        },
+        "secondary_score": 51.50745585643479
+      },
+      "ranking_key": [
+        3,
+        -12,
+        -51.50745585643479
+      ],
+      "critical_ids": [
+        "Q09",
+        "Q16",
+        "Q18"
+      ],
+      "attempt_counts": {
+        "correct": 35,
+        "critical_error": 10,
+        "non_critical_error": 45
+      },
+      "any_critical_ids": [
+        "Q09",
+        "Q13",
+        "Q15",
+        "Q16",
+        "Q18",
+        "Q22"
+      ],
+      "unanimity_rate": {
+        "numerator": 21,
+        "denominator": 30,
+        "percent": 70.0
+      },
+      "timeout_count": 12,
+      "context_usage": {
+        "context_chunks": {
+          "count": 89,
+          "mean": 5.0
+        },
+        "generation_input_tokens": {
+          "count": 78,
+          "mean": 2490.8076923076924
+        }
+      }
+    },
+    "hierarchical_v3": {
+      "runs": [
+        "hierarchical_v3",
+        "hierarchical_v3_2",
+        "hierarchical_v3_3"
+      ],
+      "summary": {
+        "total": 30,
+        "correct": 15,
+        "critical_error": 2,
+        "non_critical_error": 13,
+        "unjudged": 0,
+        "accuracy_pct": 50.0,
+        "metrics": {
+          "evidence_quality": {
+            "count": 13,
+            "mean": 87.23377212147767
+          },
+          "context_recall": {
+            "count": 28,
+            "mean": 72.55952380952381
+          },
+          "recall_at_5": {
+            "count": 28,
+            "mean": 72.55952380952381
+          }
+        },
+        "secondary_score": 79.89664796550073
+      },
+      "ranking_key": [
+        2,
+        -15,
+        -79.89664796550073
+      ],
+      "critical_ids": [
+        "Q03",
+        "Q30"
+      ],
+      "attempt_counts": {
+        "correct": 42,
+        "critical_error": 6,
+        "non_critical_error": 42
+      },
+      "any_critical_ids": [
+        "Q03",
+        "Q23",
+        "Q30"
+      ],
+      "unanimity_rate": {
+        "numerator": 23,
+        "denominator": 30,
+        "percent": 76.66666666666667
+      },
+      "timeout_count": 6,
+      "context_usage": {
+        "context_chunks": {
+          "count": 89,
+          "mean": 5.0
+        },
+        "generation_input_tokens": {
+          "count": 84,
+          "mean": 1782.7142857142858
+        }
+      }
+    },
+    "hierarchical_refs_v3": {
+      "runs": [
+        "hierarchical_refs_v3",
+        "hierarchical_refs_v3_2",
+        "hierarchical_refs_v3_3"
+      ],
+      "summary": {
+        "total": 30,
+        "correct": 17,
+        "critical_error": 0,
+        "non_critical_error": 13,
+        "unjudged": 0,
+        "accuracy_pct": 56.666666666666664,
+        "metrics": {
+          "evidence_quality": {
+            "count": 15,
+            "mean": 90.0842967431052
+          },
+          "context_recall": {
+            "count": 28,
+            "mean": 79.94047619047619
+          },
+          "recall_at_5": {
+            "count": 28,
+            "mean": 73.75
+          }
+        },
+        "secondary_score": 85.0123864667907
+      },
+      "ranking_key": [
+        0,
+        -17,
+        -85.0123864667907
+      ],
+      "critical_ids": [],
+      "attempt_counts": {
+        "correct": 48,
+        "critical_error": 4,
+        "non_critical_error": 38
+      },
+      "any_critical_ids": [
+        "Q03",
+        "Q20",
+        "Q24",
+        "Q25"
+      ],
+      "unanimity_rate": {
+        "numerator": 21,
+        "denominator": 30,
+        "percent": 70.0
+      },
+      "timeout_count": 5,
+      "context_usage": {
+        "context_chunks": {
+          "count": 90,
+          "mean": 6.233333333333333
+        },
+        "generation_input_tokens": {
+          "count": 85,
+          "mean": 1991.4941176470588
+        }
+      }
+    },
+    "bm25_refs_v3": {
+      "runs": [
+        "bm25_refs_v3",
+        "bm25_refs_v3_2",
+        "bm25_refs_v3_3"
+      ],
+      "summary": {
+        "total": 30,
+        "correct": 19,
+        "critical_error": 1,
+        "non_critical_error": 10,
+        "unjudged": 0,
+        "accuracy_pct": 63.333333333333336,
+        "metrics": {
+          "evidence_quality": {
+            "count": 17,
+            "mean": 81.76683805632015
+          },
+          "context_recall": {
+            "count": 28,
+            "mean": 89.58333333333334
+          },
+          "recall_at_5": {
+            "count": 28,
+            "mean": 87.08333333333334
+          }
+        },
+        "secondary_score": 85.67508569482675
+      },
+      "ranking_key": [
+        1,
+        -19,
+        -85.67508569482675
+      ],
+      "critical_ids": [
+        "Q30"
+      ],
+      "attempt_counts": {
+        "correct": 53,
+        "critical_error": 8,
+        "non_critical_error": 29
+      },
+      "any_critical_ids": [
+        "Q18",
+        "Q19",
+        "Q20",
+        "Q23",
+        "Q25",
+        "Q30"
+      ],
+      "unanimity_rate": {
+        "numerator": 22,
+        "denominator": 30,
+        "percent": 73.33333333333333
+      },
+      "timeout_count": 5,
+      "context_usage": {
+        "context_chunks": {
+          "count": 90,
+          "mean": 6.066666666666666
+        },
+        "generation_input_tokens": {
+          "count": 85,
+          "mean": 2041.4705882352941
+        }
+      }
+    },
+    "hybrid_refs_v3": {
+      "runs": [
+        "hybrid_refs_v3",
+        "hybrid_refs_v3_2",
+        "hybrid_refs_v3_3"
+      ],
+      "summary": {
+        "total": 30,
+        "correct": 21,
+        "critical_error": 0,
+        "non_critical_error": 9,
+        "unjudged": 0,
+        "accuracy_pct": 70.0,
+        "metrics": {
+          "evidence_quality": {
+            "count": 19,
+            "mean": 84.50794824360187
+          },
+          "context_recall": {
+            "count": 28,
+            "mean": 87.5
+          },
+          "recall_at_5": {
+            "count": 28,
+            "mean": 82.02380952380952
+          }
+        },
+        "secondary_score": 86.00397412180094
+      },
+      "ranking_key": [
+        0,
+        -21,
+        -86.00397412180094
+      ],
+      "critical_ids": [],
+      "attempt_counts": {
+        "correct": 57,
+        "critical_error": 4,
+        "non_critical_error": 29
+      },
+      "any_critical_ids": [
+        "Q03",
+        "Q13",
+        "Q23",
+        "Q25"
+      ],
+      "unanimity_rate": {
+        "numerator": 17,
+        "denominator": 30,
+        "percent": 56.666666666666664
+      },
+      "timeout_count": 8,
+      "context_usage": {
+        "context_chunks": {
+          "count": 88,
+          "mean": 6.125
+        },
+        "generation_input_tokens": {
+          "count": 82,
+          "mean": 2032.9146341463415
+        }
+      }
+    }
+  },
+  "golden_set_sha256": "836afe758455992d923a24370176dd8549edc13c6df0f2b5f981d21fcf8bbe31"
+}

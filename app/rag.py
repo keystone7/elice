@@ -5,13 +5,13 @@ from typing import Any
 from openai import APIError, APIStatusError
 
 from app.generator import generate_answer
-from app.retriever import retrieve
+from app.retriever import RETRIEVERS, SearchIndex, load_search_index, retrieve
 from app.tracing import Trace, measure, trace_question
-from app.vector_store import Index, load_index
+from app.vector_store import INDEX_DIR
 
 
 def ask(
-    question: str, top_k: int = 5, index: Index | None = None, *, trace: Trace | None = None,
+    question: str, top_k: int = 5, index: SearchIndex | None = None, *, trace: Trace | None = None,
     link_references: bool = False,
 ) -> dict[str, Any]:
     with trace_question(trace, question, top_k):
@@ -30,11 +30,14 @@ def main() -> None:
     parser.add_argument("--trace", action="store_true", help="답변과 함께 실행 기록 출력")
     parser.add_argument("--link-references", action="store_true", help="참조 조항 자동 연결")
     parser.add_argument("--index-dir", help="검색할 인덱스 폴더")
+    parser.add_argument("--retriever", choices=RETRIEVERS, default="vector")
     args = parser.parse_args()
 
     trace = {} if args.trace else None
     try:
-        index = load_index(args.index_dir) if args.index_dir else None
+        index = None
+        if args.index_dir or args.retriever != "vector":
+            index = load_search_index(args.index_dir or INDEX_DIR, args.retriever)
         answer = ask(args.question, top_k=args.top_k, index=index, trace=trace,
                      link_references=args.link_references)
     except APIStatusError as exc:

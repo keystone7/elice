@@ -17,6 +17,7 @@ from app.ingest import ingest
 from app.main import app
 from app.rag import ask, main
 from app.vector_store import load_index
+from tests.mock_chat import chat_response
 
 
 class TracingTest(unittest.TestCase):
@@ -62,19 +63,9 @@ class TracingTest(unittest.TestCase):
                 "usage": {"prompt_tokens": 7, "total_tokens": 7},
             })
         answer = {"answerable": True, "answer": "답변", "citation_ids": self.citation_ids}
-        return httpx2.Response(200, json={
-            "id": "test",
-            "object": "chat.completion",
-            "created": 1,
-            "model": body["model"],
-            "choices": [{
-                "index": 0, "finish_reason": "stop",
-                "message": {"role": "assistant", "content": json.dumps(answer)},
-            }],
-            "usage": {
-                "prompt_tokens": 30, "completion_tokens": 10, "total_tokens": 40,
-                "completion_tokens_details": {"reasoning_tokens": 3},
-            },
+        return chat_response(json.dumps(answer), {
+            "prompt_tokens": 30, "completion_tokens": 10, "total_tokens": 40,
+            "completion_tokens_details": {"reasoning_tokens": 3},
         })
 
     def test_trace_matches_real_inputs_and_public_response(self):
@@ -95,6 +86,8 @@ class TracingTest(unittest.TestCase):
         self.assertNotIn("rank", self.index[1][1])
 
         embedding, generation = trace["api_calls"]
+        self.assertEqual(generation["finish_reason"], "stop")
+        self.assertTrue(self.requests[1]["response_format"]["json_schema"]["strict"])
         self.assertEqual(embedding["usage"]["input_tokens"], 7)
         self.assertIsNone(embedding["usage"]["output_tokens"])
         self.assertEqual(generation["usage"], {
@@ -112,7 +105,7 @@ class TracingTest(unittest.TestCase):
         )
 
         self.assertEqual(answer, ask("질문", index=self.index))
-        with patch("app.main.load_index", return_value=self.index), TestClient(app) as client:
+        with patch("app.retriever.load_index", return_value=self.index), TestClient(app) as client:
             response = client.post("/ask", json={"question": "질문"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), answer)
@@ -127,7 +120,7 @@ class TracingTest(unittest.TestCase):
         self.citation_ids = [6]
         with (
             patch.dict(os.environ, {"LINK_REFERENCES": "1", "RAG_INDEX_DIR": "test-index"}),
-            patch("app.main.load_index", return_value=index) as load,
+            patch("app.retriever.load_index", return_value=index) as load,
             TestClient(app) as client,
         ):
             response = client.post("/ask", json={"question": "질문"})
@@ -135,6 +128,20 @@ class TracingTest(unittest.TestCase):
         self.assertEqual(response.json()["citations"][0]["chunk_id"], chunks[5]["chunk_id"])
         docs = json.loads(self.requests[1]["messages"][1]["content"])["documents"]
         self.assertEqual([d["text"] for d in docs], texts)
+
+    def test_server_never_returns_partial_generation(self):
+        respond = self.respond
+
+        def truncate(request):
+            if "input" in json.loads(request.content):
+                return respond(request)
+            return chat_response('{"answerable":true,"answer":"일부', finish_reason="length")
+
+        with (patch.object(self, "respond", side_effect=truncate),
+              patch("app.retriever.load_index", return_value=self.index), TestClient(app) as client):
+            response = client.post("/ask", json={"question": "질문"})
+        self.assertEqual(response.status_code, 502)
+        self.assertNotIn("일부", response.text)
 
     def test_retries_and_invalid_citations(self):
         self.failures = [("test-embedding", 429)]
@@ -260,7 +267,7 @@ class TracingTest(unittest.TestCase):
             self.assertEqual(config["chunk_strategy"], "hierarchical")
             self.assertEqual(config["chunk_levels"], {"article": 1})
             index = load_index(directory)
-            with patch("app.main.load_index", return_value=index), TestClient(app) as client:
+            with patch("app.retriever.load_index", return_value=index), TestClient(app) as client:
                 result = client.post("/ask", json={"question": "대상은 누구인가?"})
             self.assertEqual(result.status_code, 200)
             self.assertEqual(result.json()["citations"][0]["pages"], [1, 2])
