@@ -2,7 +2,7 @@
 
 공개 법령 문서 [두 PDF](../data/raw)를 바탕으로 [골든 셋 30문항](../data/evaluation/golden_set.json)을 작성했다. 한 문항에는 사용자 질문, 기대 행동, 필수 사실, 추가 판정 조건과 원문 근거를 기록한다. 답변의 정확성, 인용한 근거의 품질, 검색 성능은 [RAG 평가 기준](evaluation.md)에 따라 평가한다.
 
-Part C의 [다섯 방식 비교](../README.md#part-c-다섯-방식-재실험)에는 **골든 셋 v3**을 쓴다. [Part B의 검수본 v2](../data/evaluation/golden_set_v2.json)는 저장된 실험을 재현할 수 있도록 원본 그대로 보존한다. v2에 대한 사람의 검수 기록은 수정본에 승계하지 않았다.
+Part C의 [다섯 방식 비교](development_guide.md#part-c-다섯-방식-재실험)에는 **골든 셋 v3**을 쓴다. [Part B의 검수본 v2](../data/evaluation/golden_set_v2.json)는 저장된 실험을 재현할 수 있도록 원본 그대로 보존한다. v2에 대한 사람의 검수 기록은 수정본에 승계하지 않았다.
 
 [근거 완전성 검토](golden_set_audit.md)에 따라 10문항을 수정했다. 질문 문구가 달라진 문항은 Q15와 Q30이다. 문항 ID, 유형, 특수 조건과 난이도 배정은 유지했다.
 

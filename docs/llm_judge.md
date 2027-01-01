@@ -60,7 +60,7 @@ responses.jsonl
 
 엘리스에서 두 모델에 가상의 책 개수 질문을 보내 두 단계의 출력 검증을 확인했다. Helium은 Terra와 같은 `response_format`을 사용한다. Sonnet은 이 옵션을 지정하면 HTTP 400이 발생해 같은 JSON 스키마를 시스템 지침 끝에 추가한다. 세 모델 모두 동일한 Python 검증을 통과해야 한다.
 
-`evaluations.jsonl`에서 교차 검증한 단계의 `cross_check.votes`는 각 모델의 판정과 사유를, `selected`는 대표 판정의 모델을 보존한다. 단계의 `model`과 `messages`는 최초 Terra 요청 기준이고 `raw_result`는 채택한 결과다. `report.json`의 `cross_checks`에는 교차 검증한 단계별로 한 행씩 기록한다. [설정과 재채점 명령](../README.md#저장된-답변을-새-기준으로-재채점하기)을 참고한다.
+`evaluations.jsonl`에서 교차 검증한 단계의 `cross_check.votes`는 각 모델의 판정과 사유를, `selected`는 대표 판정의 모델을 보존한다. 단계의 `model`과 `messages`는 최초 Terra 요청 기준이고 `raw_result`는 채택한 결과다. `report.json`의 `cross_checks`에는 교차 검증한 단계별로 한 행씩 기록한다. [설정과 재채점 명령](development_guide.md#저장된-답변을-새-기준으로-재채점하기)을 참고한다.
 
 ### 고정 거절문 판정
 
@@ -101,7 +101,7 @@ Helium은 `baseline_high`의 Q19에서 기본 설정으로 두 번 연속 2,000�
 
 엘리스의 GPT-6.1 Terra Chat Completions에 짧은 테스트 요청을 보냈다. `reasoning_effort=high`와 `temperature=0`을 동시에 지정하면 온도 관련 HTTP 400이 반환됐고, 온도를 생략하면 성공했다. 이후 `baseline_prompt`의 Q19 정답 조건 채점에서 Terra가 세 번 모두 출력 2,000토큰을 전부 추론에 사용해 본문을 반환하지 못했다. 이 문제를 줄이기 위해 Terra의 추론 강도를 `medium`으로 낮췄다. 온도는 계속 생략한다.
 
-생성 설정은 `run_config.json`의 `settings.generation_options`에, 채점 설정과 규칙 버전은 `judges`에 기록한다. 채점 설정만 바뀌면 양쪽의 저장된 답변을 같은 설정으로 [재채점](../README.md#저장된-답변을-새-기준으로-재채점하기)할 수 있다. 생성 설정도 달라진 경우 검색 방식 간 비교에는 같은 설정으로 새로 생성한 답변을 사용한다.
+생성 설정은 `run_config.json`의 `settings.generation_options`에, 채점 설정과 규칙 버전은 `judges`에 기록한다. 채점 설정만 바뀌면 양쪽의 저장된 답변을 같은 설정으로 [재채점](development_guide.md#저장된-답변을-새-기준으로-재채점하기)할 수 있다. 생성 설정도 달라진 경우 검색 방식 간 비교에는 같은 설정으로 새로 생성한 답변을 사용한다.
 
 **시간 제한 10초**는 검색부터 답변 생성까지의 재시도와 대기 시간을 포함한다. 채점 시간은 별도로 기록한다. 정답 여부와 관계없이 필수 근거가 있는 문항은 Recall@5와 Context Recall을 계산한다. 시간 초과 전에 검색을 마쳤다면 확보한 청크를 사용하고, 검색을 마치지 못했다면 0점이다. 근거 품질은 필수 근거가 있는 정답만 대상으로 한다.
 
@@ -124,7 +124,7 @@ Helium은 `baseline_high`의 Q19에서 기본 설정으로 두 번 연속 2,000�
 
 입력은 `question`, `chunks`(번호와 원문), `answer` 세 가지다. 모범 답안, 골든 셋 근거, 질문 유형, 채점 조건은 숨긴다. 정답을 아는 평가 모델이 검색되지 않은 근거를 보충하는 일을 줄이기 위해서다.
 
-[충실성 평가 모듈](../evaluation/judges/faithfulness.py)은 [지침 파일](../evaluation/prompts/faithfulness.txt)을 시스템 메시지로 읽고, 저장된 생성 입력에서 세 필드를 구성한다. 선택한 문항 중 생성 기록이 유실됐거나 질문이 일치하지 않는 문항이 있으면 첫 채점 호출 전에 중단한다. 전체 명령은 [실행 예시](../README.md#1단계-검색-근거-충실성-평가)에서 확인할 수 있다.
+[충실성 평가 모듈](../evaluation/judges/faithfulness.py)은 [지침 파일](../evaluation/prompts/faithfulness.txt)을 시스템 메시지로 읽고, 저장된 생성 입력에서 세 필드를 구성한다. 선택한 문항 중 생성 기록이 유실됐거나 질문이 일치하지 않는 문항이 있으면 첫 채점 호출 전에 중단한다. 전체 명령은 [실행 예시](development_guide.md#1단계-검색-근거-충실성-평가)에서 확인할 수 있다.
 
 ### 주장별 판정
 
@@ -158,7 +158,7 @@ Python은 검증을 통과한 `unsupported_claims`가 비었을 때만 `passed =
 
 1단계의 질문·답변·실제 전달 청크에 `question_type`, `special_cases`, `expected_behavior`, `reference_answer`, `required_facts`, `criteria`와 골든 셋 근거 원문을 추가한다. 실제 전달 청크를 다시 제공하는 이유는 모범 답안에 없는 부가 설명도 검증하기 위해서다.
 
-[2단계 실행 명령](../README.md#2단계-정답-조건-평가)은 1단계에서 정상적으로 통과한 문항만 선택한다. [정답 조건 모듈](../evaluation/judges/correctness.py)은 [지침 파일](../evaluation/prompts/correctness.txt)의 공통 지침과 필요한 섹션을 조합한다. 각 근거의 문서명과 조항을 유지하고 여러 페이지에 걸친 원문은 순서대로 전달한다. 같은 근거 안에서 원문이 동일한 대체 위치는 한 번만 제공한다. 예를 들어 Q28의 E1은 두 위치의 원문이 달라 둘 다 전달한다. 원본 위치를 사용하는 검색·인용 지표에는 영향을 주지 않는다.
+[2단계 실행 명령](development_guide.md#2단계-정답-조건-평가)은 1단계에서 정상적으로 통과한 문항만 선택한다. [정답 조건 모듈](../evaluation/judges/correctness.py)은 [지침 파일](../evaluation/prompts/correctness.txt)의 공통 지침과 필요한 섹션을 조합한다. 각 근거의 문서명과 조항을 유지하고 여러 페이지에 걸친 원문은 순서대로 전달한다. 같은 근거 안에서 원문이 동일한 대체 위치는 한 번만 제공한다. 예를 들어 Q28의 E1은 두 위치의 원문이 달라 둘 다 전달한다. 원본 위치를 사용하는 검색·인용 지표에는 영향을 주지 않는다.
 
 ### 4.1 공통 기준
 

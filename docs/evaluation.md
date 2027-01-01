@@ -499,11 +499,11 @@ python -m evaluation.runner --run baseline --resume
 
 ### Part C의 다섯 방식 비교
 
-골든 셋, 모델 추론 강도, 채점 절차와 반복 횟수가 바뀌어 과거의 단일 실행을 새 실험과 직접 비교하기 어렵다. [통합 비교 명령](../README.md#part-c-다섯-방식-재실험)으로 같은 골든 셋 v3과 현재 생성·채점 설정에서 고정 길이 베이스라인을 포함한 다섯 방식을 각각 3회씩 새로 실행한다.
+골든 셋, 모델 추론 강도, 채점 절차와 반복 횟수가 바뀌어 과거의 단일 실행을 새 실험과 직접 비교하기 어렵다. [통합 비교 명령](development_guide.md#part-c-다섯-방식-재실험)으로 같은 골든 셋 v3과 현재 생성·채점 설정에서 고정 길이 베이스라인을 포함한 다섯 방식을 각각 3회씩 새로 실행한다.
 
 - `baseline`과 `hierarchical`의 차이는 계층형 청킹과 중복 제거를 합한 효과다. 두 변경의 기여도를 따로 추정할 수 없다.
 - `hierarchical`과 `hierarchical_refs`로 벡터 검색에서 참조 연결이 답변에 미치는 영향을 비교한다.
-- `hierarchical_refs`, `bm25_refs`, `hybrid_refs`는 청크와 참조 연결 규칙을 고정하고 최초 검색만 벡터, BM25, [RRF 결합](../README.md#part-c-실험-6--하이브리드-검색과-참조-연결)으로 바꾼다. 세 방식에서 최초 검색의 Recall@5와 참조 연결 후 Context Recall을 함께 본다.
+- `hierarchical_refs`, `bm25_refs`, `hybrid_refs`는 청크와 참조 연결 규칙을 고정하고 최초 검색만 벡터, BM25, [RRF 결합](../app/hybrid.py)으로 바꾼다. 세 방식에서 최초 검색의 Recall@5와 참조 연결 후 Context Recall을 함께 본다.
 - BM25와 하이브리드는 참조를 끈 대조군이 없어 참조 추가에 따른 답변 정확도 변화는 따로 추정할 수 없다. 3회 판정과 함께 한 번이라도 치명적 오답이 나온 문항, 판정 일치율과 시간 초과도 확인한다.
 
 #### 골든 셋 v3 참조 연결 실험의 한계
@@ -584,7 +584,7 @@ python -m evaluation.report --run baseline_v2 --golden-set data/evaluation/golde
 
 [동일 답변을 3회 채점한 실험](../results/baseline_v2/reliability/consistency/report.json)에서 시간 초과를 제외한 28문항 중 23문항(82.14%)만 세 판정이 모두 일치했다. 치명적 오답은 회차별로 3건, 2건, 2건이었다. 따라서 Part C에서 한 건 차이가 나면 해당 답변과 판정 사유를 함께 확인한다. 이 실험은 채점 변동만 측정했으며 검색과 답변 생성을 반복했을 때의 변동 폭은 측정하지 않았다.
 
-Part C의 최종 비교에서는 골든 셋 v3와 같은 채점 조건으로 다섯 구성을 다시 실행했다. 전체 비교는 로컬 Python에서 수행했다. [Docker 실행 검증](../README.md#docker-compose로-실행)은 이미지 빌드, 인덱스 생성, 실제 질의응답과 1문항 평가까지 진행했다.
+Part C의 최종 비교에서는 골든 셋 v3와 같은 채점 조건으로 다섯 구성을 다시 실행했다. 전체 비교는 로컬 Python에서 수행했다. [Docker 실행 검증](development_guide.md#docker-compose로-실행)은 이미지 빌드, 인덱스 생성, 실제 질의응답과 1문항 평가까지 진행했다.
 
 ### Part C 채점 일관성 실험의 한계
 
