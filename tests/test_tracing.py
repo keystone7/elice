@@ -120,6 +120,14 @@ class TracingTest(unittest.TestCase):
         self.assertEqual(self.requests[:2], self.requests[2:4])
         self.assertEqual(self.requests[:2], self.requests[4:])
 
+    def test_server_requires_manual_ingest_for_an_empty_index(self):
+        with TemporaryDirectory() as directory, patch.dict(os.environ, {"RAG_INDEX_DIR": directory}):
+            with self.assertRaisesRegex(RuntimeError, "docker compose run --rm ingest"):
+                with TestClient(app):
+                    self.fail("인덱스 없이 서버가 시작됐습니다.")
+            self.assertEqual(list(Path(directory).iterdir()), [])
+            self.assertEqual(self.requests, [])
+
     def test_server_uses_linked_article_for_generation_and_citation(self):
         texts = ["제1조(적용) 제6조에 따른다."] + [f"제{i}조(제목) 본문" for i in range(2, 7)]
         chunks = chunk_pages([{"source": "test.pdf", "page": 1, "text": "\n".join(texts)}])

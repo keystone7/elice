@@ -1,0 +1,44 @@
+x-app: &app
+  image: elice-rag:local
+  pull_policy: never
+
+services:
+  api:
+    <<: *app
+    build: .
+    env_file: .env
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - index:/workspace/data/index:ro
+
+  # 인덱스 생성과 평가는 사용자가 직접 실행할 때만 API 비용이 발생한다.
+  ingest:
+    <<: *app
+    profiles: [ingest]
+    env_file: .env
+    entrypoint: ["python", "-m", "app.ingest"]
+    command: []
+    volumes:
+      - index:/workspace/data/index
+
+  evaluate:
+    <<: *app
+    profiles: [evaluate]
+    env_file: .env
+    entrypoint: ["python", "-m", "evaluation.pipeline"]
+    command: ["--run", "final_hybrid", "--repeat", "3"]
+    volumes:
+      - index:/workspace/data/index:ro
+      - ./results:/workspace/results
+
+  test:
+    <<: *app
+    profiles: [test]
+    network_mode: none
+    command: ["python", "-m", "unittest", "discover", "-s", "tests"]
+    volumes:
+      - ./results/baseline_v2/run_config.json:/workspace/results/baseline_v2/run_config.json:ro
+
+volumes:
+  index:

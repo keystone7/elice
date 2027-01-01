@@ -4,6 +4,55 @@
 
 ## 빠른 시작
 
+**평가자가 서버를 처음 실행하기 전에 인덱스를 별도 명령으로 생성해야 한다.** Docker에서는 `docker compose run --rm ingest`, 로컬 가상환경에서는 `python -m app.ingest`를 사용한다. 이미지 빌드나 서버 시작만으로는 문서 임베딩을 요청하지 않는다. 인덱스가 없으면 서버가 생성 명령을 안내하고 종료한다.
+
+### Docker Compose로 실행
+
+저장소 루트에서 Docker와 Compose를 사용한다. Windows에서는 Docker Desktop의 Linux 컨테이너 환경을 사용한다. Python 가상환경으로 직접 실행할 경우 [로컬 실행 절차](#로컬-가상환경으로-실행)를 따른다.
+
+1. [`.env.example`](.env.example)을 복사해 `.env`를 만든다. 기존 파일이 있으면 그대로 사용한다. 엘리스 공용 `API_KEY`와 모델별 `EMBEDDING_BASE_URL`, `LLM_BASE_URL`을 입력한다. 자동 평가에는 [채점 모델 설정](#1단계-검색-근거-충실성-평가)도 필요하다. 키는 컨테이너 실행 시 주입한다.
+2. 공통 이미지를 빌드하고 청킹을 점검한다. 아래 두 명령은 엘리스 API를 호출하지 않는다.
+
+```sh
+docker compose build api
+docker compose run --rm ingest --dry-run
+```
+
+3. **인덱스를 생성한다.** 이 단계에서 문서 임베딩 비용이 발생한다. 현재 PDF 두 개의 기본 청크 수는 595개다. 저장 완료 메시지를 확인한 뒤 다음 단계로 진행한다.
+
+```sh
+docker compose run --rm ingest
+```
+
+4. 서버를 시작한다. [상태 확인](http://127.0.0.1:8000/health)에서 `{"status":"ok"}`가 반환되면 [API 문서](http://127.0.0.1:8000/docs)에서 `POST /ask`를 호출할 수 있다.
+
+```sh
+docker compose up api
+```
+
+5. 별도 터미널에서 평가한다. 평가는 서버와 독립적으로 같은 인덱스를 읽는다. 실행 계획 확인은 무료이며 실제 질의응답과 평가에는 API 비용이 발생한다.
+
+```sh
+# 실행 계획만 확인
+docker compose run --rm evaluate --run final_hybrid --repeat 3 --dry-run
+
+# 실제 평가 및 집계 (30문항 × 3회)
+docker compose run --rm evaluate
+
+# 도중에 중단된 경우에만 사용
+docker compose run --rm evaluate --run final_hybrid --repeat 3 --resume
+```
+
+집계 파일은 호스트의 `results/final_hybrid/aggregate.json`에 저장된다. 새 평가를 시작할 때는 `docker compose run --rm evaluate --run second_hybrid --repeat 3`처럼 새 이름을 사용한다. 모의 API 기반 테스트는 인덱스 생성 전에도 `docker compose run --rm test`로 실행할 수 있다.
+
+**인덱스 재사용과 갱신**
+
+- [Compose 설정](compose.yaml)에서 `ingest`만 공유 볼륨 `index`에 쓸 수 있다. 서버와 평가기는 읽기 전용으로 사용한다. 로컬 가상환경에서 만든 `data/index/`와 Docker 볼륨은 별개다.
+- `docker compose down` 후에도 인덱스가 유지된다. 같은 문서와 설정으로 다시 시작할 때는 `docker compose up api`만 실행한다. `docker compose down -v`는 인덱스 볼륨까지 삭제하므로 다음 실행 전에 다시 생성해야 한다.
+- PDF나 청킹 코드를 변경하면 서버를 중지하고 이미지를 다시 빌드한 뒤 인덱스를 새로 생성한다. 임베딩 모델을 변경한 경우에도 다시 생성한다. 생성이 끝나면 서버를 다시 시작한다.
+
+### 로컬 가상환경으로 실행
+
 저장소 루트에서 실행한다. 개발 환경은 Windows PowerShell과 Python 3.14.6이다. 서버에 필요한 API 키와 모델별 주소를 준비한다.
 
 ```powershell

@@ -24,7 +24,10 @@ async def lifespan(app: FastAPI):
             os.getenv("RAG_INDEX_DIR") or INDEX_DIR, os.getenv("RAG_RETRIEVER", RETRIEVER)
         )
     except FileNotFoundError as exc:
-        raise RuntimeError("인덱스가 없습니다. 먼저 python -m app.ingest를 실행하세요.") from exc
+        raise RuntimeError(
+            "인덱스가 없습니다. Docker에서는 'docker compose run --rm ingest', "
+            "로컬 가상환경에서는 'python -m app.ingest'를 먼저 실행하세요."
+        ) from exc
     if app.state.link_references and not has_articles(app.state.index):
         raise RuntimeError("RAG_INDEX_DIR에 조문 정보가 있는 계층형 인덱스를 지정하세요.")
     yield
