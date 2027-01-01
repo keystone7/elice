@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="994" viewBox="0 0 1160 994" role="img" aria-labelledby="title desc">
+<title id="title">국가연구개발 법령 질의응답 시스템 전체 구조</title>
+<desc id="desc">두 PDF에서 계층형 청크와 임베딩을 생성한다. 사용자 질문과 골든 셋의 질문은 공통 검색과 생성 과정을 거친다. 벡터 검색과 BM25 순위를 결합해 상위 5개에 직접 참조된 청크를 최대 3개 더한다. 평가할 때만 실행 기록과 별도 정답 기준으로 채점하고 세 회차를 집계한다.</desc>
+<style>text{font-family:"Pretendard","Apple SD Gothic Neo","Malgun Gothic","Noto Sans CJK KR","Noto Sans KR",sans-serif} .mono{font-family:Consolas,"Liberation Mono",monospace}</style>
+<defs>
+<marker id="t" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 10 5 0 10 2.6 5Z" fill="#007667"/></marker>
+<marker id="b" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 10 5 0 10 2.6 5Z" fill="#2155b7"/></marker>
+<marker id="p" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 10 5 0 10 2.6 5Z" fill="#7040a4"/></marker>
+<marker id="s" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 10 5 0 10 2.6 5Z" fill="#698298"/></marker>
+<path id="i-pdf" d="M5 3h9l5 5v13H5z M14 3v6h5 M8.5 13h7m-7 4h5" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path id="i-parse" d="M4 8V4h4m8 0h4v4m0 8v4h-4M8 20H4v-4 M8 9h8m-8 3h8m-8 3h5" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path id="i-tree" d="M9 3h6v5H9z M2 16h7v5H2z M15 16h7v5h-7z M12 8v4m-6.5 4v-4h13v4" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path id="i-dots" d="M4 7v10m5-14v18m5-12v6m5-10v14" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path id="i-db" d="M4 6C4 1 20 1 20 6S4 11 4 6V18C4 23 20 23 20 18V6 M4 12c0 5 16 5 16 0" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path id="i-q" d="M4 4h16v13h-9l-6 4v-4H4z M8 9h8m-8 4h5" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path id="i-list" d="M5 4h14v17H5z M9 2h6v4H9z M8 11h1m3 0h4m-8 5h1m3 0h4" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path id="i-merge" d="M3 5h2c5 0 5 7 10 7h6m-5-5 5 5-5 5M3 19h2c5 0 5-7 10-7" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path id="i-link" d="M10 13a5 5 0 0 0 7 .6l3-3a5 5 0 0 0-7-7L11 6m3 5a5 5 0 0 0-7-.6l-3 3a5 5 0 0 0 7 7L13 18" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path id="i-answer" d="M4 3h16v14H11l-5 4v-4H4z M8 10l3 3 5-6" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path id="i-bars" d="M3 3v18h18 M8 16v-5m5 5V6m5 10V9" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path id="i-file" d="M4 3h16v18H4z M8 8h8M8 12h8M8 16h5" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+<path id="i-book" d="M12 6Q8 3 2 5v15q6-2 10 1 4-3 10-1V5q-6-2-10 1v15" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</defs>
+<rect x="0" y="0" width="1160" height="994" rx="0" fill="#ffffff" stroke="none" stroke-width="1.5"/>
+<rect x="12" y="12" width="1136" height="226" rx="20" fill="#edf9f6" stroke="none" stroke-width="1.5"/>
+<rect x="12" y="252" width="1136" height="371" rx="20" fill="#eff5ff" stroke="none" stroke-width="1.5"/>
+<rect x="12" y="637" width="1136" height="345" rx="20" fill="#f7f3fc" stroke="none" stroke-width="1.5"/>
+<!-- 1. Ingest -->
+<rect x="42" y="36" width="41" height="32" rx="9" fill="#007667" stroke="none" stroke-width="1.5"/>
+<text x="62.5" y="59" font-size="18" font-weight="700" fill="#ffffff" text-anchor="middle">01</text>
+<text x="96" y="60" font-size="24" font-weight="700" fill="#142840" text-anchor="start">문서 인덱싱</text>
+<text x="1112" y="60" font-size="17" font-weight="600" fill="#007667" text-anchor="end">최초 실행 및 문서 갱신 시</text>
+<rect x="42" y="83" width="160" height="105" rx="13" fill="#ffffff" stroke="#a4d6ca" stroke-width="1.5"/>
+<use href="#i-pdf" transform="translate(110 94) scale(1)" stroke="#007667"/>
+<text x="122" y="141" font-size="20" font-weight="700" fill="#142840" text-anchor="middle">원문 PDF</text>
+<text x="122" y="170" font-size="16" font-weight="400" fill="#455c72" text-anchor="middle">2개 문서 · 68쪽</text>
+<rect x="236" y="83" width="168" height="105" rx="13" fill="#ffffff" stroke="#a4d6ca" stroke-width="1.5"/>
+<use href="#i-parse" transform="translate(308 94) scale(1)" stroke="#007667"/>
+<text x="320" y="141" font-size="20" font-weight="700" fill="#142840" text-anchor="middle">추출 및 정제</text>
+<text x="320" y="170" font-size="16" font-weight="400" fill="#455c72" text-anchor="middle">페이지 위치 보존</text>
+<path d="M208 135H231" stroke="#007667" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#t)"/>
+<rect x="438" y="83" width="204" height="105" rx="13" fill="#ffffff" stroke="#a4d6ca" stroke-width="1.5"/>
+<use href="#i-tree" transform="translate(528 94) scale(1)" stroke="#007667"/>
+<text x="540" y="141" font-size="20" font-weight="700" fill="#142840" text-anchor="middle">계층형 청킹</text>
+<text x="540" y="170" font-size="16" font-weight="400" fill="#455c72" text-anchor="middle">조·항·호 분할과 중복 제거</text>
+<path d="M410 135H433" stroke="#007667" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#t)"/>
+<rect x="676" y="83" width="210" height="105" rx="13" fill="#ffffff" stroke="#a4d6ca" stroke-width="1.5"/>
+<use href="#i-dots" transform="translate(769 94) scale(1)" stroke="#007667"/>
+<text x="781" y="141" font-size="20" font-weight="700" fill="#142840" text-anchor="middle">문서 임베딩</text>
+<text x="781" y="170" font-size="16" font-weight="400" fill="#455c72" text-anchor="middle">Text Embedding 3 Small</text>
+<path d="M648 135H671" stroke="#007667" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#t)"/>
+<rect x="920" y="83" width="198" height="105" rx="13" fill="#ffffff" stroke="#a4d6ca" stroke-width="1.5"/>
+<use href="#i-db" transform="translate(1007 94) scale(1)" stroke="#007667"/>
+<text x="1019" y="141" font-size="20" font-weight="700" fill="#142840" text-anchor="middle">인덱스 저장</text>
+<text x="1019" y="170" font-size="16" font-weight="400" fill="#455c72" text-anchor="middle">595개 벡터 · 메타데이터</text>
+<path d="M892 135H915" stroke="#007667" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#t)"/>
+<path d="M1019 189V204Q1019 218 1005 218H412Q398 218 398 232V326" stroke="#007667" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#t)"/>
+<rect x="525" y="201" width="365" height="33" rx="0" fill="#edf9f6" stroke="none" stroke-width="1.5"/>
+<text x="707" y="224" font-size="16" font-weight="600" fill="#007667" text-anchor="middle">인덱스 로드 · 청크 본문으로 BM25 색인 구성</text>
+<!-- 2. Shared retrieval and generation -->
+<rect x="42" y="275" width="41" height="32" rx="9" fill="#2155b7" stroke="none" stroke-width="1.5"/>
+<text x="62.5" y="298" font-size="18" font-weight="700" fill="#ffffff" text-anchor="middle">02</text>
+<text x="96" y="299" font-size="24" font-weight="700" fill="#142840" text-anchor="start">검색과 답변 생성</text>
+<text x="1112" y="299" font-size="17" font-weight="600" fill="#2155b7" text-anchor="end">서버와 평가기가 공유하는 ask() 함수</text>
+<rect x="42" y="336" width="185" height="99" rx="14" fill="#ffffff" stroke="#b2cbed" stroke-width="1.5"/>
+<use href="#i-q" transform="translate(63 354) scale(1)" stroke="#2155b7"/>
+<text x="99" y="373" font-size="19" font-weight="700" fill="#142840" text-anchor="start">사용자 질문</text>
+<text x="134" y="410" font-size="18" font-weight="600" fill="#2155b7" text-anchor="middle" class="mono">POST /ask</text>
+<rect x="42" y="475" width="185" height="99" rx="14" fill="#ffffff" stroke="#d0bde7" stroke-width="1.5"/>
+<use href="#i-list" transform="translate(63 493) scale(1)" stroke="#7040a4"/>
+<text x="99" y="512" font-size="20" font-weight="700" fill="#142840" text-anchor="start">골든 셋</text>
+<text x="134" y="548" font-size="16" font-weight="600" fill="#7040a4" text-anchor="middle">30문항 · 질문만 전달</text>
+<path d="M228 385H250Q264 385 264 399V511Q264 525 250 525H228" stroke="#698298" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M264 455H292" stroke="#2155b7" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#b)"/>
+<circle cx="264" cy="455" r="4.6" fill="#2155b7"/>
+<rect x="295" y="329" width="206" height="251" rx="17" fill="#dfeafe" stroke="#b2cbed" stroke-width="1.5"/>
+<text x="398" y="360" font-size="19" font-weight="700" fill="#2155b7" text-anchor="middle">하이브리드 검색</text>
+<rect x="306" y="375" width="184" height="87" rx="10" fill="#ffffff" stroke="none" stroke-width="1.5"/>
+<text x="398" y="407" font-size="20" font-weight="700" fill="#142840" text-anchor="middle">벡터 검색</text>
+<text x="398" y="437" font-size="16" font-weight="400" fill="#455c72" text-anchor="middle">코사인 유사도</text>
+<rect x="306" y="480" width="184" height="87" rx="10" fill="#ffffff" stroke="none" stroke-width="1.5"/>
+<text x="398" y="512" font-size="20" font-weight="700" fill="#142840" text-anchor="middle">BM25 검색</text>
+<text x="398" y="542" font-size="16" font-weight="400" fill="#455c72" text-anchor="middle">키워드 일치</text>
+<path d="M492 419H517Q531 419 531 433V509Q531 523 517 523H492" stroke="#2155b7" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M531 455H555" stroke="#2155b7" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#b)"/>
+<rect x="558" y="382" width="143" height="146" rx="14" fill="#ffffff" stroke="#b2cbed" stroke-width="1.5"/>
+<use href="#i-merge" transform="translate(616.2 396.2) scale(1.15)" stroke="#2155b7"/>
+<text x="630" y="449" font-size="22" font-weight="700" fill="#142840" text-anchor="middle">RRF</text>
+<text x="630" y="477" font-size="17" font-weight="400" fill="#455c72" text-anchor="middle">순위 결합</text>
+<text x="630" y="504" font-size="18" font-weight="700" fill="#2155b7" text-anchor="middle">상위 5개</text>
+<path d="M702 455H733" stroke="#2155b7" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#b)"/>
+<rect x="736" y="382" width="159" height="146" rx="14" fill="#ffffff" stroke="#b2cbed" stroke-width="1.5"/>
+<use href="#i-link" transform="translate(801.2 396.2) scale(1.15)" stroke="#2155b7"/>
+<text x="815" y="449" font-size="20" font-weight="700" fill="#142840" text-anchor="middle">참조 연결</text>
+<text x="815" y="477" font-size="17" font-weight="400" fill="#455c72" text-anchor="middle">직접 참조만</text>
+<text x="815" y="504" font-size="18" font-weight="700" fill="#2155b7" text-anchor="middle">최대 3개 추가</text>
+<path d="M896 455H927" stroke="#2155b7" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#b)"/>
+<rect x="930" y="350" width="188" height="210" rx="16" fill="#204e9c" stroke="none" stroke-width="1.5"/>
+<use href="#i-answer" transform="translate(1009.6 366.6) scale(1.2)" stroke="#ffffff"/>
+<text x="1024" y="421" font-size="21" font-weight="700" fill="#ffffff" text-anchor="middle">GPT-6 Luna</text>
+<text x="1024" y="451" font-size="17" font-weight="400" fill="#dce9ff" text-anchor="middle">최대 8개 청크</text>
+<path d="M949 475H1099" stroke="#749bd8"/>
+<text x="1024" y="508" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle">답변과 출처</text>
+<text x="1024" y="537" font-size="16" font-weight="400" fill="#e2edff" text-anchor="middle">또는 답변 보류</text>
+<!-- 3. Evaluation only -->
+<path d="M134 575V724" stroke="#7040a4" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke-dasharray="7 6" marker-end="url(#p)"/>
+<path d="M1024 562V587Q1024 602 1009 602H507Q492 602 492 617V708" stroke="#7040a4" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke-dasharray="7 6" marker-end="url(#p)"/>
+<rect x="565" y="585" width="376" height="32" rx="0" fill="#eff5ff" stroke="none" stroke-width="1.5"/>
+<text x="753" y="608" font-size="16" font-weight="600" fill="#7040a4" text-anchor="middle">평가 실행 기록 · 질문, 전달 청크, 답변</text>
+<rect x="180" y="658" width="41" height="32" rx="9" fill="#7040a4" stroke="none" stroke-width="1.5"/>
+<text x="200.5" y="681" font-size="18" font-weight="700" fill="#ffffff" text-anchor="middle">03</text>
+<text x="234" y="682" font-size="24" font-weight="700" fill="#142840" text-anchor="start">자동 평가</text>
+<text x="1112" y="682" font-size="17" font-weight="600" fill="#7040a4" text-anchor="end">문항별 3회 독립 실행</text>
+<rect x="42" y="727" width="185" height="143" rx="14" fill="#ffffff" stroke="#d0bde7" stroke-width="1.5"/>
+<use href="#i-book" transform="translate(120.8 743.8) scale(1.1)" stroke="#7040a4"/>
+<text x="134" y="795" font-size="19" font-weight="700" fill="#142840" text-anchor="middle">골든 셋 기준</text>
+<text x="134" y="824" font-size="16" font-weight="400" fill="#455c72" text-anchor="middle">모범 답안 · 필수 사실</text>
+<text x="134" y="849" font-size="16" font-weight="400" fill="#455c72" text-anchor="middle">등록 근거</text>
+<rect x="272" y="711" width="377" height="176" rx="14" fill="#ffffff" stroke="#d0bde7" stroke-width="1.5"/>
+<text x="295" y="746" font-size="20" font-weight="700" fill="#7040a4" text-anchor="start">GPT-6.1 Terra</text>
+<text x="625" y="745" font-size="16" font-weight="600" fill="#7040a4" text-anchor="end">단계별 판정</text>
+<rect x="286" y="759" width="349" height="49" rx="8" fill="#f5f0fc" stroke="none" stroke-width="1.5"/>
+<text x="303" y="791" font-size="18" font-weight="700" fill="#7040a4" text-anchor="start">1</text>
+<text x="333" y="791" font-size="18" font-weight="700" fill="#142840" text-anchor="start">충실성</text>
+<text x="617" y="791" font-size="16" font-weight="400" fill="#455c72" text-anchor="end">전달 청크로 주장 검증</text>
+<rect x="286" y="822" width="349" height="49" rx="8" fill="#f5f0fc" stroke="none" stroke-width="1.5"/>
+<text x="303" y="854" font-size="18" font-weight="700" fill="#7040a4" text-anchor="start">2</text>
+<text x="333" y="854" font-size="18" font-weight="700" fill="#142840" text-anchor="start">정답 조건</text>
+<text x="617" y="854" font-size="16" font-weight="400" fill="#455c72" text-anchor="end">누락과 사실 오류 확인</text>
+<path d="M228 846H283" stroke="#7040a4" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke-dasharray="7 6" marker-end="url(#p)"/>
+<path d="M650 799H685" stroke="#7040a4" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#p)"/>
+<rect x="688" y="711" width="209" height="176" rx="14" fill="#ffffff" stroke="#d0bde7" stroke-width="1.5"/>
+<use href="#i-bars" transform="translate(780 726) scale(1)" stroke="#7040a4"/>
+<text x="792" y="771" font-size="20" font-weight="700" fill="#142840" text-anchor="middle">지표 계산</text>
+<text x="792" y="806" font-size="17" font-weight="400" fill="#455c72" text-anchor="middle">Recall@5</text>
+<text x="792" y="832" font-size="17" font-weight="400" fill="#455c72" text-anchor="middle">Context Recall</text>
+<text x="792" y="858" font-size="17" font-weight="400" fill="#455c72" text-anchor="middle">근거 품질</text>
+<path d="M898 799H937" stroke="#7040a4" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#p)"/>
+<rect x="940" y="711" width="178" height="176" rx="14" fill="#693d96" stroke="none" stroke-width="1.5"/>
+<use href="#i-file" transform="translate(1017 728) scale(1)" stroke="#ffffff"/>
+<text x="1029" y="778" font-size="20" font-weight="700" fill="#ffffff" text-anchor="middle">결과 집계</text>
+<text x="1029" y="811" font-size="17" font-weight="400" fill="#ffffff" text-anchor="middle">3회 판정 결합</text>
+<text x="1029" y="849" font-size="15" font-weight="400" fill="#f3eaff" text-anchor="middle" class="mono">aggregate.json</text>
+<path d="M458 888V908" stroke="#7040a4" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke-dasharray="7 6" marker-end="url(#p)"/>
+<rect x="42" y="911" width="1076" height="52" rx="11" fill="#eae0f6" stroke="none" stroke-width="1.5"/>
+<text x="65" y="944" font-size="18" font-weight="700" fill="#7040a4" text-anchor="start">조건부 교차 검증</text>
+<text x="380" y="944" font-size="16" font-weight="400" fill="#142840" text-anchor="middle">Terra가 치명적 오답 판정 시</text>
+<path d="M497 937H537" stroke="#7040a4" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#p)"/>
+<text x="631" y="944" font-size="16" font-weight="700" fill="#7040a4" text-anchor="middle">Claude Sonnet 5.6</text>
+<text x="817" y="944" font-size="16" font-weight="400" fill="#142840" text-anchor="middle">두 판정이 다를 때</text>
+<path d="M905 937H936" stroke="#7040a4" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#p)"/>
+<text x="1024" y="944" font-size="16" font-weight="700" fill="#7040a4" text-anchor="middle">Gemini Helium</text>
+</svg>

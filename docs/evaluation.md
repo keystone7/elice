@@ -584,7 +584,7 @@ python -m evaluation.report --run baseline_v2 --golden-set data/evaluation/golde
 
 [동일 답변을 3회 채점한 실험](../results/baseline_v2/reliability/consistency/report.json)에서 시간 초과를 제외한 28문항 중 23문항(82.14%)만 세 판정이 모두 일치했다. 치명적 오답은 회차별로 3건, 2건, 2건이었다. 따라서 Part C에서 한 건 차이가 나면 해당 답변과 판정 사유를 함께 확인한다. 이 실험은 채점 변동만 측정했으며 검색과 답변 생성을 반복했을 때의 변동 폭은 측정하지 않았다.
 
-Part C에서는 같은 문항과 채점 조건을 유지하고 실험 대상 설정의 변경 내역을 기록한다. 채점 지침을 변경하면 두 시스템의 저장 답변을 모두 새 기준으로 다시 채점한다. 새 가상환경에서의 설치와 전체 실행 검증은 Part C 종료 후 진행한다.
+Part C의 최종 비교에서는 골든 셋 v3와 같은 채점 조건으로 다섯 구성을 다시 실행했다. 전체 비교는 로컬 Python에서 수행했다. [Docker 실행 검증](../README.md#docker-compose로-실행)은 이미지 빌드, 인덱스 생성, 실제 질의응답과 1문항 평가까지 진행했다.
 
 ### Part C 채점 일관성 실험의 한계
 
