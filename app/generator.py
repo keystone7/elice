@@ -9,11 +9,12 @@ from pydantic import BaseModel
 
 from app.chunker import citation_pages
 from app.completion import CHAT_OPTIONS, collect_completion
+from app.config import ENV_PATH, GENERATION_EFFORT
 from app.tracing import ApiRecorder, Trace, measure
 
 
 # Luna의 medium 추론에서는 온도를 지정하지 않는다.
-GENERATION_OPTIONS = {"reasoning_effort": "medium", **CHAT_OPTIONS}
+GENERATION_OPTIONS = {"reasoning_effort": GENERATION_EFFORT, **CHAT_OPTIONS}
 SYSTEM_PROMPT = (Path(__file__).parent / "prompts" / "generation.txt").read_text(
     encoding="utf-8"
 ).strip()
@@ -80,7 +81,7 @@ def generate_answer(
     if not chunks:
         return insufficient
 
-    load_dotenv()
+    load_dotenv(ENV_PATH)
     api_key = os.getenv("API_KEY", "").strip()
     base_url = os.getenv("LLM_BASE_URL", "").strip()
     model = os.getenv("LLM_MODEL", "").strip()

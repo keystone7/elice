@@ -6,18 +6,27 @@ from typing import Any
 from openai import APIError, APIStatusError
 
 from app.bm25 import BM25Index
+from app.config import INDEX_DIR, LINK_REFERENCES, RETRIEVER, TOP_K
 from app.embedder import embed_query
 from app.hybrid import HybridIndex
 from app.references import link_reference
 from app.tracing import Trace, measure
-from app.vector_store import INDEX_DIR, Index, load_index, search
+from app.vector_store import Index, load_index, search
 
 
 RETRIEVERS = ("vector", "bm25", "hybrid")
 SearchIndex = Index | BM25Index | HybridIndex
 
 
-def load_search_index(directory: str | Path = INDEX_DIR, retriever: str = "vector") -> SearchIndex:
+def add_search_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--index-dir", type=Path, default=INDEX_DIR, help="검색할 인덱스 폴더")
+    parser.add_argument("--retriever", choices=RETRIEVERS, default=RETRIEVER,
+                        help=f"최초 검색 방식 (기본 {RETRIEVER})")
+    parser.add_argument("--link-references", action=argparse.BooleanOptionalAction,
+                        default=LINK_REFERENCES, help="참조 조항 자동 연결 (기본 사용)")
+
+
+def load_search_index(directory: str | Path = INDEX_DIR, retriever: str = RETRIEVER) -> SearchIndex:
     if retriever == "vector":
         return load_index(directory)
     if retriever == "hybrid":
@@ -64,8 +73,8 @@ def ranked_chunk(rank: int, chunk: dict[str, Any]) -> dict[str, Any]:
 
 
 def retrieve(
-    query: str, top_k: int = 5, index: SearchIndex | None = None, *, trace: Trace | None = None,
-    link_references: bool = False,
+    query: str, top_k: int = TOP_K, index: SearchIndex | None = None, *, trace: Trace | None = None,
+    link_references: bool | None = None,
 ) -> list[dict[str, Any]]:
     query = query.strip()
     if not query:
@@ -75,7 +84,10 @@ def retrieve(
 
     if index is None:
         with measure(trace, "index_load"):
-            index = load_index()
+            index = load_search_index()
+    if link_references is None:
+        # 직접 전달한 과거 고정 길이 인덱스에는 연결할 조문이 없다.
+        link_references = LINK_REFERENCES and has_articles(index)
     if link_references and not has_articles(index):
         raise ValueError("참조 조항 연결에는 조문 정보가 있는 계층형 인덱스가 필요합니다.")
 
@@ -112,14 +124,12 @@ def retrieve(
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="저장된 인덱스에서 질문과 관련된 청크를 검색합니다.")
     parser.add_argument("query", help="검색할 질문")
-    parser.add_argument("--top-k", type=int, default=5, help="최대 검색 결과 수")
-    parser.add_argument("--link-references", action="store_true", help="참조 조항 자동 연결")
-    parser.add_argument("--index-dir", help="검색할 인덱스 폴더")
-    parser.add_argument("--retriever", choices=RETRIEVERS, default="vector")
+    parser.add_argument("--top-k", type=int, default=TOP_K, help="최대 검색 결과 수")
+    add_search_arguments(parser)
     args = parser.parse_args()
 
     try:
-        index = load_search_index(args.index_dir or INDEX_DIR, args.retriever)
+        index = load_search_index(args.index_dir, args.retriever)
         results = retrieve(args.query, top_k=args.top_k, index=index, link_references=args.link_references)
     except APIStatusError as exc:
         raise SystemExit(f"임베딩 API 요청 실패 (HTTP {exc.status_code})") from None

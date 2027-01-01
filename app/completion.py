@@ -6,10 +6,12 @@ import httpx2
 from openai import APIConnectionError, OpenAI
 from openai.types import CompletionUsage
 
+from app.config import MAX_COMPLETION_TOKENS
+
 
 # 비스트리밍 요청의 2,000토큰 제한을 넘기려면 스트리밍이 필요하다.
 CHAT_OPTIONS = {
-    "max_completion_tokens": 8192,
+    "max_completion_tokens": MAX_COMPLETION_TOKENS,
     "stream": True,
     "stream_options": {"include_usage": True},
 }

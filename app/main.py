@@ -1,22 +1,27 @@
 import os
 from contextlib import asynccontextmanager
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from openai import APIError, APITimeoutError
 
 from app.completion import IncompleteCompletion
+from app.config import ENV_PATH, INDEX_DIR, LINK_REFERENCES, RETRIEVER
 from app.rag import ask
 from app.schemas import AskRequest, AskResponse
 from app.retriever import has_articles, load_search_index
-from app.vector_store import INDEX_DIR
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.link_references = os.getenv("LINK_REFERENCES") == "1"
+    load_dotenv(ENV_PATH)
+    link = os.getenv("LINK_REFERENCES")
+    if link not in (None, "0", "1"):
+        raise RuntimeError("LINK_REFERENCES는 0 또는 1로 설정하세요.")
+    app.state.link_references = LINK_REFERENCES if link is None else link == "1"
     try:
         app.state.index = load_search_index(
-            os.getenv("RAG_INDEX_DIR") or INDEX_DIR, os.getenv("RAG_RETRIEVER", "vector")
+            os.getenv("RAG_INDEX_DIR") or INDEX_DIR, os.getenv("RAG_RETRIEVER", RETRIEVER)
         )
     except FileNotFoundError as exc:
         raise RuntimeError("인덱스가 없습니다. 먼저 python -m app.ingest를 실행하세요.") from exc

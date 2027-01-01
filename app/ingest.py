@@ -9,22 +9,23 @@ import numpy as np
 from openai import APIError, APIStatusError
 from pypdf.errors import PyPdfError
 
-from app.chunker import CHUNK_OVERLAP, CHUNK_SIZE, STRATEGIES, chunk_pages
+from app.chunker import STRATEGIES, chunk_pages
+from app.config import CHUNK_OVERLAP, CHUNK_SIZE, CHUNK_STRATEGY, INDEX_DIRS, RAW_DIR
 from app.embedder import embed_chunks
 from app.loader import load_pdf
 from app.preprocessor import preprocess_pages
 from app.tracing import Trace, measure
-from app.vector_store import INDEX_DIR, load_index, save_index
-
-
-RAW_DIR = Path(__file__).resolve().parent.parent / "data" / "raw"
+from app.vector_store import load_index, save_index
 
 
 def ingest(
-    raw_dir: Path = RAW_DIR, index_dir: Path = INDEX_DIR, *,
-    strategy: str = STRATEGIES[0], dry_run: bool = False,
+    raw_dir: Path = RAW_DIR, index_dir: Path | None = None, *,
+    strategy: str = CHUNK_STRATEGY, dry_run: bool = False,
     reuse_index: Path | None = None,
 ) -> None:
+    if strategy not in INDEX_DIRS:
+        raise ValueError(f"지원하지 않는 청킹 방식입니다. {strategy}")
+    index_dir = index_dir or INDEX_DIRS[strategy]
     if reuse_index is not None and reuse_index.resolve() == index_dir.resolve():
         raise ValueError("벡터를 가져올 인덱스와 저장할 인덱스 경로를 구분하세요.")
     trace = {
@@ -130,8 +131,8 @@ def _build_index(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="PDF를 청킹하고 검색용 인덱스를 생성합니다.")
-    parser.add_argument("--strategy", choices=STRATEGIES, default=STRATEGIES[0])
-    parser.add_argument("--index-dir", type=Path, default=INDEX_DIR)
+    parser.add_argument("--strategy", choices=STRATEGIES, default=CHUNK_STRATEGY)
+    parser.add_argument("--index-dir", type=Path, help="생략하면 청킹 방식별 기본 경로에 저장")
     parser.add_argument("--reuse-index", type=Path, help="동일 본문의 벡터를 재사용할 기존 인덱스 경로")
     parser.add_argument("--dry-run", action="store_true", help="임베딩이나 저장 없이 청킹 결과만 확인")
     args = parser.parse_args()

@@ -4,6 +4,7 @@ from typing import Any
 from dotenv import load_dotenv
 from openai import OpenAI
 
+from app.config import EMBEDDING_MODEL, ENV_PATH
 from app.tracing import ApiRecorder, Trace
 
 
@@ -15,10 +16,10 @@ def embed_documents(
     if any(not text.strip() for text in texts):
         raise ValueError("빈 텍스트는 임베딩할 수 없습니다.")
 
-    load_dotenv()
+    load_dotenv(ENV_PATH)
     api_key = os.getenv("API_KEY", "").strip()
     base_url = os.getenv("EMBEDDING_BASE_URL", "").strip().rstrip("/")
-    model = os.getenv("EMBEDDING_MODEL", "text-embedding-3-small")
+    model = os.getenv("EMBEDDING_MODEL", EMBEDDING_MODEL)
 
     if api_key.lower() in {"", "none", "null", "api_key", "{api_key}"}:
         raise ValueError(".env의 API_KEY에 엘리스 Serverless API 키를 설정하세요.")

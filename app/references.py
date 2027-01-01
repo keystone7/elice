@@ -4,8 +4,8 @@ import re
 from collections import defaultdict
 from unicodedata import numeric
 
+from app.config import MAX_REFERENCES
 
-MAX_REFERENCES = 3
 POLICY = f"explicit_article_append_{MAX_REFERENCES}_one_hop_v2"
 _REFERENCE = re.compile(
     r"제\s*(\d+)\s*조(?:\s*의\s*(\d+))?"

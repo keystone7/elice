@@ -9,8 +9,9 @@ from pathlib import Path
 from evaluation import aggregate, judge, metrics, report, runner
 from evaluation import oracle as oracle_context
 from evaluation.judges import refusal
+from app.config import LINK_REFERENCES, RETRIEVER
 from app.references import POLICY
-from app.retriever import RETRIEVERS
+from app.retriever import RETRIEVERS, add_search_arguments
 
 
 def _check_retriever(retriever: str, *, skip_search: bool, config: dict | None = None) -> None:
@@ -257,14 +258,18 @@ def main() -> None:
                         help="3이면 같은 설정으로 세 번 실행하고 자동 집계 (기본 1)")
     parser.add_argument("--regrade-from", help="기존 실험의 답변과 검색 결과를 새 실험명으로 재채점")
     parser.add_argument("--oracle", action="store_true", help="검색 대신 골든 셋의 원문만 생성기에 전달")
-    parser.add_argument("--link-references", action="store_true", help="상위 검색 결과의 참조 조항을 자동 연결")
-    parser.add_argument("--retriever", choices=RETRIEVERS, default="vector", help="최초 검색 방식")
-    parser.add_argument("--index-dir", type=Path, default=runner.INDEX_DIR,
-                        help="평가에 사용할 인덱스 폴더")
+    add_search_arguments(parser)
+    parser.set_defaults(retriever=None, link_references=None)
     parser.add_argument("--resume", action="store_true", help="기존 실험의 미완료 작업만 재개")
     parser.add_argument("--limit", type=int, help="이번 실행에서 회차별로 처리할 최대 문항 수")
     parser.add_argument("--dry-run", action="store_true", help="실행할 문항과 시작 단계만 출력")
     args = parser.parse_args()
+    # Oracle과 재채점은 검색을 건너뛴다. 명시한 옵션은 기존 검증을 거친다.
+    skip_search = args.oracle or bool(args.regrade_from)
+    if args.retriever is None:
+        args.retriever = "vector" if skip_search else RETRIEVER
+    if args.link_references is None:
+        args.link_references = False if skip_search else LINK_REFERENCES
     try:
         if args.regrade_from and (not args.run or args.oracle):
             parser.error("--regrade-from에는 새 --run 이름이 필요하며 Oracle 여부는 자동으로 확인합니다.")

@@ -3,10 +3,10 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from app.config import CHUNK_OVERLAP, CHUNK_SIZE, CHUNK_STRATEGY, INDEX_DIRS
 
-CHUNK_SIZE = 500
-CHUNK_OVERLAP = 100
-STRATEGIES = ("hierarchical", "hierarchical_exact", "hierarchical_raw", "fixed")
+
+STRATEGIES = tuple(INDEX_DIRS)
 
 # 본문의 "제12조제1항에 따라" 같은 참조는 새 조의 시작으로 보지 않는다.
 ARTICLE = re.compile(r"^(제\d+조(?:의\d+)?)\s*\(([^)\n]+)\)", re.M)
@@ -22,7 +22,7 @@ def chunk_pages(
     pages: list[Page],
     chunk_size: int = CHUNK_SIZE,
     chunk_overlap: int = CHUNK_OVERLAP,
-    *, strategy: str = STRATEGIES[0],
+    *, strategy: str = CHUNK_STRATEGY,
 ) -> list[Page]:
     if not 0 <= chunk_overlap < chunk_size:
         raise ValueError("chunk_size는 양수이고 chunk_overlap은 0 이상 chunk_size 미만이어야 합니다.")

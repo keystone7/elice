@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from app.chunker import chunk_pages
+from app.config import INDEX_ROOT
 from app.vector_store import load_index
 from evaluation import judge, metrics, pipeline, runner
 
@@ -92,7 +93,7 @@ def _comparison(results: dict) -> dict:
 
 
 def run(*, resume: bool = False, dry_run: bool = False, golden_set: Path = runner.GOLDEN_SET,
-        results_dir: Path = RESULTS, index_dir: Path = runner.INDEX_DIR) -> dict | None:
+        results_dir: Path = RESULTS, index_dir: Path = INDEX_ROOT) -> dict | None:
     plan = _plan(golden_set, results_dir, index_dir, resume)
     results = {}
     for i, (name, options) in enumerate(plan, 1):

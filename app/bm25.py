@@ -4,9 +4,8 @@ import math
 import re
 from collections import Counter, defaultdict
 
+from app.config import BM25_B as B, BM25_K1 as K1
 
-K1 = 1.5
-B = 0.75
 SETTINGS = {"tokenizer": "word_char_bigram_lower_v1", "k1": K1, "b": B,
             "query_tf": "binary", "idf": "log1p"}
 

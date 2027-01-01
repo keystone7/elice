@@ -1,5 +1,82 @@
 # elice
 
+국가연구개발 관련 법률과 연구개발비 사용 기준을 담은 두 PDF에서 근거를 찾아 답변과 인용 위치를 반환하는 RAG 서비스다. [골든 셋 v3 비교 결과](results/part_c_final/v3/comparison.json)에 따라 **계층형 청킹, 벡터와 BM25의 하이브리드 검색, 참조 조항 연결**을 기본으로 사용한다.
+
+## 빠른 시작
+
+저장소 루트에서 실행한다. 개발 환경은 Windows PowerShell과 Python 3.14.6이다. 서버에 필요한 API 키와 모델별 주소를 준비한다.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+[환경 변수 예시](.env.example)를 참고해 `.env`의 `API_KEY`, `EMBEDDING_BASE_URL`, `LLM_BASE_URL`을 채운다. 주소에는 모델별 엔드포인트와 `/v1`까지 포함한다. 자동 채점까지 실행할 때만 [채점 모델 설정](#1단계-검색-근거-충실성-평가)을 추가한다. 실제 키가 담긴 `.env`는 Git에서 제외한다.
+
+```powershell
+# 원문과 청킹만 점검한다. API를 호출하지 않는다.
+python -m app.ingest --dry-run
+
+# 인덱스가 없거나 원문·청킹 방식·임베딩 모델이 바뀌었을 때 한 번 실행한다.
+python -m app.ingest
+
+# 기본 서버를 실행한다.
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+[상태 확인](http://127.0.0.1:8000/health)으로 서버와 인덱스가 준비됐는지 확인한다. [API 문서](http://127.0.0.1:8000/docs)의 `POST /ask`에는 다음 형식으로 질문을 보낸다. 질문은 공백 포함 최대 1,000자다.
+
+```json
+{"question": "직접비와 간접비는 어떻게 다른가요?"}
+```
+
+평가는 서버와 독립적으로 실행한다. 별도 터미널에서 같은 가상환경을 활성화하거나 서버를 종료한 뒤 실행한다. 색인 생성, 질의응답, 실제 평가에는 API 비용이 발생한다.
+
+```powershell
+# 30문항을 3회 평가할 계획만 확인한다.
+python -m evaluation.pipeline --run final_hybrid --repeat 3 --dry-run
+
+# 실제 평가와 집계. 중단 후에는 같은 명령에 --resume을 붙인다.
+python -m evaluation.pipeline --run final_hybrid --repeat 3
+```
+
+집계는 `results/final_hybrid/aggregate.json`에서 확인한다. 전체 다섯 방식을 비교하려면 [별도 비교 명령](#part-c-다섯-방식-재실험)을 사용한다.
+
+## 최종 아키텍처
+
+```mermaid
+flowchart TD
+    PDF[PDF 두 문서] --> Parse[페이지별 추출 및 정제]
+    Parse --> Split[법령 구조에 따른 청킹 및 중복 제거]
+    Split --> Index[청크 메타데이터와 임베딩 저장]
+    API[FastAPI POST /ask] --> Ask["ask()"]
+    Eval[평가 실행기] -->|질문만 전달| Ask
+    Ask --> Search[벡터 검색과 BM25 검색]
+    Index --> Search
+    Search --> RRF[RRF 상위 5개]
+    RRF --> Link[직접 참조 청크 최대 3개 추가]
+    Link --> Luna[Luna 답변 생성]
+    Luna --> Response[답변과 출처]
+    Response -. 평가 시 실행 기록 .-> Judge[충실성과 정답 조건 채점]
+    Judge --> Report[검색 및 인용 지표 계산과 3회 집계]
+```
+
+- **공통 처리**는 [app.rag.ask](app/rag.py)가 담당한다. [기본 설정](app/config.py)에 따라 두 검색기가 같은 청크를 사용하며 BM25 색인은 시작할 때 본문으로 구성한다. RRF로 순위를 결합한 뒤 최초 5개가 직접 참조한 청크만 추가한다.
+- **서비스**는 인덱스를 시작 시 한 번 읽고 질문마다 답변을 한 번 생성한다. 검색 결과가 없으면 모델 호출 없이 거절한다. 근거가 일부만 있거나 사용자 정보가 부족한 경우에는 생성 모델이 답변 범위와 추가 질문을 결정한다. 서비스 자체의 10초 제한은 없으며 외부 요청에는 SDK 기본 타임아웃과 일시적 오류에 대한 최대 2회 재시도가 적용된다.
+- **평가**는 [별도 프로세스](evaluation/worker.py)에서 같은 함수를 직접 호출한다. 검색부터 생성까지 문항당 10초를 적용하고, 검색 문맥·모델 입력·응답·단계별 소요 시간을 기록한다. 세 번의 독립 실행에서 문항별 판정을 집계한다. 서비스는 평가 모듈이나 골든 셋을 읽지 않는다. [Oracle 실험](docs/oracle_context.md)만 검색을 생략하고 등록 근거를 생성기에 전달한다.
+
+서버의 기본 설정은 `RAG_INDEX_DIR=data/index/deduplicated_ws`, `RAG_RETRIEVER=hybrid`, `LINK_REFERENCES=1`이다. 서버 실행 전에 환경 변수로 재정의할 수 있다. CLI는 아래 옵션으로 실험을 구분한다. `--index-dir`을 직접 지정한 경우에는 색인 생성과 검색에 같은 경로를 사용한다.
+
+| 구성 | 검색·평가 CLI 옵션 |
+|---|---|
+| 기본 하이브리드 + 참조 | 생략 가능 |
+| BM25 + 참조 | `--retriever bm25` |
+| 벡터 + 참조 | `--retriever vector` |
+| 계층형 벡터 | `--retriever vector --no-link-references` |
+| 고정 길이 벡터 | `--index-dir data/index --retriever vector --no-link-references` |
+
 ## 평가 설계
 
 - [RAG 평가 기준과 설계 근거](docs/evaluation.md)
@@ -32,7 +109,7 @@ python -m evaluation.compare
 - **중단 후 재개**는 `python -m evaluation.compare --resume`으로 한다. 완료된 단계는 건너뛰고 남은 회차와 방식까지 진행한다. 이미 저장된 결과와 실행 설정이 다르면 중단한다.
 - **결과**는 `results/part_c_final/` 안에 실행명, 실행명`_2`, 실행명`_3`으로 나눠 저장한다. 각 첫 폴더의 `aggregate.json`에 문항별 3회 판정을, 전체 완료 후 `comparison.json`에 순위와 방식별 진단 지표를 기록한다. 치명적 오답이 적고, 정답이 많고, 2차 점수가 높은 순으로 비교한다.
 
-새 환경에서는 `pip install -r requirements.txt`로 의존성을 설치하고 아래 두 인덱스 중 없는 것만 생성한다. 임베딩 비용이 발생한다. 비교용으로 `data/index/`에 고정 길이 인덱스를 유지한다. 옵션 없이 `python -m app.ingest`를 실행하면 이 경로에 계층형 인덱스가 저장되므로 주의한다.
+다섯 방식 비교에는 고정 길이 인덱스와 계층형 인덱스가 모두 필요하다. 아래에서 없는 인덱스만 생성한다. 기본 계층형 인덱스는 `data/index/deduplicated_ws/`에 저장하므로 `data/index/`의 고정 길이 인덱스를 보존한다.
 
 ```powershell
 python -m app.ingest --strategy fixed
@@ -60,7 +137,7 @@ Git에는 `results/baseline_v2/`와 Part C 최종 비교용 `results/part_c_fina
 한 방식만 실행하는 예시로 [실험 4의 참조 조항 자동 연결](#part-c-실험-4--참조-조항-자동-연결)을 사용한다. [실험 2-2의 인덱스](#실험-2-2-공백과-개행-차이를-무시한-중복-제거)를 준비하고 새 실험명으로 실행한다.
 
 ```powershell
-python -m evaluation.pipeline --run experiment_01 --index-dir data/index/deduplicated_ws --link-references --repeat 3
+python -m evaluation.pipeline --run experiment_01 --retriever vector --index-dir data/index/deduplicated_ws --link-references --repeat 3
 ```
 
 30문항을 세 번 순차 실행한다. 각 회차에서 새로 검색하고 답변을 생성해 채점한다. `results/experiment_01/`, `results/experiment_01_2/`, `results/experiment_01_3/`에 각각 기록하고, 세 회차가 끝나면 첫 폴더의 `aggregate.json`에 [문항별 다수결과 보조 지표](docs/evaluation.md#part-c의-3회-평가와-보조-지표)를 저장한다.
@@ -114,10 +191,10 @@ python -m app.ingest --strategy hierarchical_raw --dry-run
 
 # 별도 폴더에 새 인덱스를 생성하고 30문항 평가 (유료 API 호출)
 python -m app.ingest --strategy hierarchical_raw --index-dir data/index/hierarchical
-python -m evaluation.pipeline --run hierarchical --index-dir data/index/hierarchical
+python -m evaluation.pipeline --run hierarchical --retriever vector --no-link-references --index-dir data/index/hierarchical
 ```
 
-재개할 때는 평가 명령에 `--resume`을 추가한다. 기본 서버는 시작할 때 `data/index/`에서 인덱스를 읽는다. 기본 인덱스를 계층형으로 교체할 때는 `python -m app.ingest` 실행 후 서버를 재시작한다. Part B의 고정 길이 인덱스를 다시 만들려면 `python -m app.ingest --strategy fixed`를 사용한다.
+재개할 때는 평가 명령에 `--resume`을 추가한다. Part B의 고정 길이 인덱스는 `python -m app.ingest --strategy fixed`로 생성한다.
 
 ### 분할 규칙과 한계
 
@@ -156,7 +233,7 @@ python -m evaluation.pipeline --run hierarchical --index-dir data/index/hierarch
 python -m app.ingest --strategy hierarchical_exact --reuse-index data/index/hierarchical --index-dir data/index/deduplicated
 
 # 새 인덱스로 질문 임베딩, 검색, 답변 생성, 채점 실행 (유료 API 호출)
-python -m evaluation.pipeline --run deduplicated --index-dir data/index/deduplicated
+python -m evaluation.pipeline --run deduplicated --retriever vector --no-link-references --index-dir data/index/deduplicated
 ```
 
 기존 인덱스가 없으면 첫 명령에서 `--reuse-index data/index/hierarchical`을 빼고 임베딩 API로 생성한다. 재사용 모드에서 일치하는 벡터가 없으면 호출 없이 중단한다. 평가가 중단되면 두 번째 명령에 `--resume`을 추가한다. 비교 대상은 `hierarchical_medium`이다.
@@ -170,7 +247,7 @@ python -m evaluation.pipeline --run deduplicated --index-dir data/index/deduplic
 python -m app.ingest --strategy hierarchical --reuse-index data/index/deduplicated --index-dir data/index/deduplicated_ws
 
 # 실험 2-1과 비교할 30문항 평가 (유료 API 호출)
-python -m evaluation.pipeline --run deduplicated_ws --index-dir data/index/deduplicated_ws
+python -m evaluation.pipeline --run deduplicated_ws --retriever vector --no-link-references --index-dir data/index/deduplicated_ws
 ```
 
 ### 실험 2 결과와 다음 과제
@@ -206,7 +283,7 @@ python -m evaluation.pipeline --run deduplicated_ws --index-dir data/index/dedup
 
 ```powershell
 # 같은 설정으로 독립 실행 3회 및 자동 집계 (유료 API 호출, 이미 실행한 경우 생략)
-python -m evaluation.pipeline --run generation_prompt --index-dir data/index/deduplicated_ws --repeat 3
+python -m evaluation.pipeline --run generation_prompt --retriever vector --no-link-references --index-dir data/index/deduplicated_ws --repeat 3
 
 # 이미 저장된 세 회차의 집계만 다시 계산할 경우 (API 호출 없음)
 python -m evaluation.aggregate --runs generation_prompt generation_prompt_2 generation_prompt_3
@@ -223,10 +300,10 @@ python -m evaluation.aggregate --runs generation_prompt generation_prompt_2 gene
 
 ```powershell
 # 기존 인덱스 재사용. 독립 실행 3회와 자동 집계 (유료 API 호출)
-python -m evaluation.pipeline --run reference_linking --index-dir data/index/deduplicated_ws --link-references --repeat 3
+python -m evaluation.pipeline --run reference_linking --retriever vector --index-dir data/index/deduplicated_ws --link-references --repeat 3
 ```
 
-기존 고정 길이 인덱스와 이전 실험을 재현할 수 있도록 연결은 명시적으로 켠다. 재개할 때는 위 명령에 `--resume`을 추가한다. 단건 확인에는 `python -m app.rag "질문" --index-dir data/index/deduplicated_ws --link-references --trace`를 사용한다. 서버는 실행 전에 PowerShell에서 `$env:RAG_INDEX_DIR = "data/index/deduplicated_ws"`와 `$env:LINK_REFERENCES = "1"`을 설정하면 같은 방식으로 동작한다.
+실험 4의 벡터 검색을 선택하려면 `--retriever vector`를 지정한다. 재개할 때는 같은 명령에 `--resume`을 추가한다. 단건 확인에는 `python -m app.rag "질문" --retriever vector --link-references --trace`를 사용한다. 서버에서는 PowerShell에서 `$env:RAG_RETRIEVER = "vector"`를 설정한 뒤 시작한다.
 
 ### 실험 4 결과와 채택 근거
 
@@ -294,7 +371,7 @@ python -m evaluation.pipeline --run bm25_8k --retriever bm25 --index-dir data/in
 python -m evaluation.pipeline --run reference_linking_8k --retriever vector --index-dir data/index/deduplicated_ws --link-references --repeat 3
 ```
 
-실행 계획만 확인하려면 평가 명령에 `--dry-run`을 추가한다. 새 설정의 실험이 중단되면 같은 명령에 `--resume`을 추가해 재개한다. BM25 종합 결과는 `results/bm25_8k/aggregate.json`에 저장한다. 단건 답변은 `python -m app.rag "질문" --retriever bm25 --index-dir data/index/deduplicated_ws --link-references --trace`로 확인할 수 있다. 서버에서는 실험 4의 환경 변수에 `$env:RAG_RETRIEVER = "bm25"`를 추가한다. 검색 방식을 생략하면 기존 벡터 검색을 사용한다.
+실행 계획만 확인하려면 평가 명령에 `--dry-run`을 추가한다. 새 설정의 실험이 중단되면 같은 명령에 `--resume`을 추가해 재개한다. BM25 종합 결과는 `results/bm25_8k/aggregate.json`에 저장한다. 단건 답변은 `python -m app.rag "질문" --retriever bm25 --index-dir data/index/deduplicated_ws --link-references --trace`로 확인할 수 있다. 서버에서는 실험 4의 환경 변수에 `$env:RAG_RETRIEVER = "bm25"`를 추가한다. 검색 방식을 생략하면 하이브리드 검색을 사용한다.
 
 ## Part C 실험 6 — 하이브리드 검색과 참조 연결
 
@@ -315,7 +392,7 @@ BM25 점수가 0이면 두 번째 항을 제외한다. 따라서 일치하는 �
 python -m evaluation.pipeline --run hybrid_only --retriever hybrid --index-dir data/index/deduplicated_ws --link-references --repeat 3 --dry-run
 ```
 
-서버에서는 `RAG_INDEX_DIR=data/index/deduplicated_ws`, `RAG_RETRIEVER=hybrid`, `LINK_REFERENCES=1`을 환경 변수로 설정한다.
+하이브리드와 참조 연결은 기본으로 활성화된다. 이전 실험에서 설정한 서버 환경 변수는 기본값으로 복원한 뒤 서버를 재시작한다.
 
 ## 필수 근거를 직접 제공하는 Oracle Context 실험
 
@@ -347,7 +424,7 @@ python -m evaluation.runner --run baseline --resume
 
 ## 1단계 검색 근거 충실성 평가
 
-[채점 클라이언트](evaluation/client.py)는 생성 모델의 `LLM_BASE_URL`, `LLM_MODEL`과 별개로 다음 변수를 읽는다. `JUDGE_BASE_URL`은 해당 모델의 OpenAI 호환 기본 주소로 설정한다. 별도 키가 필요할 때만 `JUDGE_API_KEY`를 지정하고, 생략하면 기존 `API_KEY`를 사용한다.
+[채점 클라이언트](evaluation/client.py)는 임베딩과 답변 생성에 쓰는 엘리스 `API_KEY`를 그대로 사용한다. 아래 설정에서 각 채점 모델의 OpenAI 호환 기본 주소와 모델명을 지정한다.
 
 ```dotenv
 JUDGE_BASE_URL=https://mlapi.run/<Terra 엔드포인트 ID>/v1
@@ -359,7 +436,7 @@ HELIUM_BASE_URL=https://mlapi.run/<Helium 엔드포인트 ID>/v1
 HELIUM_MODEL=gemini-helium
 ```
 
-기본값인 `majority`에서는 Terra가 치명적 오답을 판정한 단계에만 Sonnet을 호출한다. 두 판정이 다르면 Helium을 호출한다. 별도 키가 필요하면 `SONNET_API_KEY`, `HELIUM_API_KEY`를 설정한다. 각 키를 생략하면 공용 `API_KEY`를 사용한다. Terra 단독 실험은 `JUDGE_CROSS_CHECK=off`로 실행할 수 있다. 설정을 바꾸면 새 실험명을 사용한다.
+기본값인 `majority`에서는 Terra가 치명적 오답을 판정한 단계에만 Sonnet을 호출한다. 두 판정이 다르면 Helium을 호출한다. Terra 단독 실험은 `JUDGE_CROSS_CHECK=off`로 실행할 수 있다. 설정을 바꾸면 새 실험명을 사용한다.
 
 `report.json`의 `cross_checks`에서 문항별 투표와 채택된 판정을 확인한다. 교차 검증 요청의 사용량은 `api_usage.by_stage`에서 `sonnet.`과 `helium.`으로 시작하는 항목을 확인한다.
 

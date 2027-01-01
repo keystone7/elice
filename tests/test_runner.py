@@ -509,13 +509,25 @@ class RunnerTest(unittest.TestCase):
         with patch.dict(os.environ, {"JUDGE_MODEL": "changed"}), self.assertRaises(ValueError):
             compare.run(resume=True, **opts)
 
+    def test_cli_preserves_vector_only_and_skips_retrieval_for_diagnostics(self):
+        for options in (
+            ["--retriever", "vector", "--no-link-references"],
+            ["--oracle"],
+            ["--regrade-from", "original"],
+        ):
+            argv = ["evaluation.pipeline", "--run", "trial", "--dry-run", *options]
+            with self.subTest(options=options), patch("sys.argv", argv), patch("evaluation.pipeline.run") as run:
+                pipeline.main()
+                self.assertEqual(run.call_args.kwargs["retriever"], "vector")
+                self.assertFalse(run.call_args.kwargs["link_references"])
+
     def test_repeat_cli_preview_and_name_collision(self):
         argv = ["evaluation.pipeline", "--run", "trial", "--repeat", "3", "--dry-run"]
         with patch("sys.argv", argv), patch("evaluation.pipeline.run_three") as execute:
             pipeline.main()
             execute.assert_called_once_with(
                 "trial", oracle=False, index_dir=runner.INDEX_DIR, resume=False, limit=None, dry_run=True,
-                link_references=False, retriever="vector", golden_set=runner.GOLDEN_SET,
+                link_references=True, retriever="hybrid", golden_set=runner.GOLDEN_SET,
             )
         with patch("sys.argv", argv + ["--golden-set", str(self.golden)]), patch(
             "evaluation.pipeline.run_three"

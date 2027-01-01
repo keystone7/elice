@@ -4,8 +4,8 @@ from typing import Any
 
 import numpy as np
 
+from app.config import INDEX_DIR, TOP_K
 
-INDEX_DIR = Path(__file__).resolve().parent.parent / "data" / "index"
 Index = tuple[np.ndarray, list[dict[str, Any]]]
 
 
@@ -43,7 +43,7 @@ def load_index(index_dir: str | Path = INDEX_DIR) -> Index:
 
 
 def search(
-    query_vector: list[float], top_k: int = 5, *, index: Index | None = None
+    query_vector: list[float], top_k: int = TOP_K, *, index: Index | None = None
 ) -> list[dict[str, Any]]:
     if top_k < 1:
         raise ValueError("top_k는 1 이상이어야 합니다.")

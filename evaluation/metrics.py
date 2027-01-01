@@ -5,13 +5,12 @@ from pathlib import Path
 from time import perf_counter_ns
 
 from app.chunker import citation_pages
-from app.ingest import RAW_DIR
+from app.config import RAW_DIR, TOP_K
 from app.loader import load_pdf
 from app.preprocessor import preprocess_pages
 from evaluation.judges import faithfulness
 
 
-TOP_K = 5
 PRECISION_FACTOR = 2
 Pages = dict[tuple[str, int], str]
 Positions = set[tuple[str, int, int]]

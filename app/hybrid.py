@@ -1,10 +1,10 @@
 """같은 청크를 대상으로 계산한 벡터 순위와 BM25 순위를 RRF로 결합한다."""
 
 from app.bm25 import BM25Index
+from app.config import RRF_K as K
 from app.vector_store import Index
 
 
-K = 60
 SETTINGS = {"method": "rrf", "k": K, "candidates": "all", "bm25_min_exclusive": 0,
             "tie_break": "index_order"}
 

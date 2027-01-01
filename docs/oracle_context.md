@@ -56,7 +56,7 @@ Oracle에서는 근거의 범위와 주변 문맥, 생성에 쓸 수 있는 시�
 
 ## 실행 방법
 
-저장소 루트에서 가상환경을 활성화하고 의존성을 설치한다. 실제 실행에는 `.env`의 `API_KEY`, `LLM_BASE_URL`, `LLM_MODEL=gpt-6-luna`, `JUDGE_BASE_URL`, `JUDGE_MODEL=gpt-6.1-terra`가 필요하다. 채점용 키가 다르면 `JUDGE_API_KEY`를 추가한다. 서버, 인덱스, 임베딩 API는 사용하지 않는다.
+저장소 루트에서 가상환경을 활성화하고 의존성을 설치한다. `.env`에 공용 `API_KEY`, `LLM_BASE_URL`, `LLM_MODEL=gpt-6-luna`와 [채점 모델 설정](../README.md#1단계-검색-근거-충실성-평가)을 입력한다. 서버, 인덱스, 임베딩 API는 사용하지 않는다.
 
 ```powershell
 # 원문 대조와 실행 계획 확인. 비용과 결과 파일 생성 없음

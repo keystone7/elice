@@ -17,18 +17,16 @@ import openai
 from dotenv import load_dotenv
 
 from app import bm25, hybrid
+from app.config import EMBEDDING_MODEL, INDEX_DIR, ROOT, TOP_K
 from app.generator import GENERATION_OPTIONS, SYSTEM_PROMPT
 from app.references import POLICY
-from app.retriever import RETRIEVERS, has_articles, load_search_index
+from app.retriever import RETRIEVERS, add_search_arguments, has_articles, load_search_index
 from app.schemas import AskRequest
-from app.vector_store import INDEX_DIR
 from evaluation.worker import Worker
 
 
-ROOT = Path(__file__).resolve().parents[1]
 GOLDEN_SET = ROOT / "data" / "evaluation" / "golden_set.json"
 RESULTS = ROOT / "results"
-TOP_K = 5
 TIMEOUT_S = 10
 FINISHED = {"completed", "timeout"}
 
@@ -112,7 +110,7 @@ def _settings(
         settings.update(retriever=retriever, bm25=bm25.SETTINGS, fusion=hybrid.SETTINGS)
 
     # 기존 벡터 실험과 재개·집계 설정을 동일하게 유지한다.
-    embedding_model = os.getenv("EMBEDDING_MODEL", "text-embedding-3-small")
+    embedding_model = os.getenv("EMBEDDING_MODEL", EMBEDDING_MODEL)
     if not embedding_model.strip():
         raise ValueError("EMBEDDING_MODEL 설정을 확인하세요.")
     if (ingest.get("embedding_model", embedding_model) != embedding_model
@@ -241,9 +239,7 @@ def main() -> None:
     parser.add_argument("--run", required=True, help="results 아래의 실험명")
     parser.add_argument("--resume", action="store_true", help="같은 설정으로 미완료 문항만 실행")
     parser.add_argument("--limit", type=int, help="이번에 실행할 최대 문항 수")
-    parser.add_argument("--link-references", action="store_true", help="참조 조항 자동 연결")
-    parser.add_argument("--index-dir", type=Path, default=INDEX_DIR)
-    parser.add_argument("--retriever", choices=RETRIEVERS, default="vector")
+    add_search_arguments(parser)
     args = parser.parse_args()
     try:
         records = run(args.run, resume=args.resume, limit=args.limit, index_dir=args.index_dir,

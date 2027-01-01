@@ -13,6 +13,8 @@ from fastapi.testclient import TestClient
 from openai import AuthenticationError
 
 from app.chunker import chunk_pages
+from app.config import INDEX_DIR, INDEX_ROOT
+from app.hybrid import HybridIndex
 from app.ingest import ingest
 from app.main import app
 from app.rag import ask, main
@@ -22,6 +24,10 @@ from tests.mock_chat import chat_response
 
 class TracingTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ))
+        for name in ("RAG_INDEX_DIR", "RAG_RETRIEVER", "LINK_REFERENCES"):
+            os.environ.pop(name, None)
+        self.enterContext(patch("app.main.load_dotenv"))
         self.enterContext(patch.dict(os.environ, {
             "API_KEY": "secret-for-test",
             "EMBEDDING_BASE_URL": "https://embedding.invalid/v1",
@@ -105,7 +111,8 @@ class TracingTest(unittest.TestCase):
         )
 
         self.assertEqual(answer, ask("질문", index=self.index))
-        with patch("app.retriever.load_index", return_value=self.index), TestClient(app) as client:
+        with (patch.dict(os.environ, {"LINK_REFERENCES": "0", "RAG_RETRIEVER": "vector"}),
+              patch("app.retriever.load_index", return_value=self.index), TestClient(app) as client):
             response = client.post("/ask", json={"question": "질문"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), answer)
@@ -119,15 +126,40 @@ class TracingTest(unittest.TestCase):
         index = (np.array([[1, 0]] * 6, dtype=np.float32), chunks)
         self.citation_ids = [6]
         with (
-            patch.dict(os.environ, {"LINK_REFERENCES": "1", "RAG_INDEX_DIR": "test-index"}),
             patch("app.retriever.load_index", return_value=index) as load,
             TestClient(app) as client,
         ):
+            self.assertIsInstance(app.state.index, HybridIndex)
+            self.assertTrue(app.state.link_references)
             response = client.post("/ask", json={"question": "질문"})
-        load.assert_called_once_with("test-index")
+        self.assertEqual(INDEX_DIR, INDEX_ROOT / "deduplicated_ws")
+        load.assert_called_once_with(INDEX_DIR)
+        self.assertEqual(len(self.requests), 2)
         self.assertEqual(response.json()["citations"][0]["chunk_id"], chunks[5]["chunk_id"])
         docs = json.loads(self.requests[1]["messages"][1]["content"])["documents"]
         self.assertEqual([d["text"] for d in docs], texts)
+        trace = {}
+        with patch("app.retriever.load_index", return_value=index):
+            direct = ask("질문", trace=trace)
+        self.assertEqual(self.requests[:2], self.requests[2:])
+        self.assertEqual(direct, response.json())
+        self.assertEqual(len(trace["initial_chunks"]), 5)
+        self.assertEqual(len(trace["chunks"]), 6)
+        self.assertIn("rrf", trace["timings_ms"]["retrieval"])
+
+    def test_default_ingest_keeps_fixed_index_separate(self):
+        pages = [{"source": "a.pdf", "page": 1, "text": "제1조(시작) 본문"}]
+        with (TemporaryDirectory() as directory, redirect_stdout(StringIO()),
+              patch("app.ingest.load_pdf", return_value=pages)):
+            raw = Path(directory)
+            (raw / "a.pdf").touch()
+            root = raw / "index"
+            with patch.dict("app.ingest.INDEX_DIRS", {"fixed": root, "hierarchical": root / "deduplicated_ws"}):
+                ingest(raw, strategy="fixed")
+                original = (root / "metadata.json").read_bytes()
+                ingest(raw)
+            self.assertEqual((root / "metadata.json").read_bytes(), original)
+            self.assertEqual(load_index(root / "deduplicated_ws")[1][0]["article"], "제1조")
 
     def test_server_never_returns_partial_generation(self):
         respond = self.respond
@@ -137,7 +169,8 @@ class TracingTest(unittest.TestCase):
                 return respond(request)
             return chat_response('{"answerable":true,"answer":"일부', finish_reason="length")
 
-        with (patch.object(self, "respond", side_effect=truncate),
+        with (patch.dict(os.environ, {"LINK_REFERENCES": "0"}),
+              patch.object(self, "respond", side_effect=truncate),
               patch("app.retriever.load_index", return_value=self.index), TestClient(app) as client):
             response = client.post("/ask", json={"question": "질문"})
         self.assertEqual(response.status_code, 502)
@@ -177,7 +210,7 @@ class TracingTest(unittest.TestCase):
     def test_trace_cli_preserves_failure(self):
         self.failures = [("test-generator", 401)]
         with (
-            patch("sys.argv", ["app.rag", "질문", "--trace"]),
+            patch("sys.argv", ["app.rag", "질문", "--trace", "--no-link-references", "--retriever", "vector"]),
             patch("app.retriever.load_index", return_value=self.index),
             redirect_stdout(StringIO()) as output,
             self.assertRaises(SystemExit),
